@@ -406,7 +406,7 @@ const recommendedPlacesByRegion = {
   ],
 }
 
-export default function Home({ onCreatePlan, isCreating = false }) {
+export default function Home({ onCreatePlan }) {
   const [destination, setDestination] = useState("")
 
   const [arrivalSido, setArrivalSido] = useState("")
@@ -676,13 +676,11 @@ export default function Home({ onCreatePlan, isCreating = false }) {
       startDate: arrivalDate,
       endDate: departureDate,
 
-      arrivalPlace,
-      arrivalDate,
-      arrivalTime,
-
-      departurePlace,
-      departureDate,
-      departureTime,
+      // 백엔드에서 사용하는 필드명으로 전달
+      startPlace: arrivalPlace,
+      startTime: arrivalTime,
+      endPlace: departurePlace,
+      endTime: departureTime,
 
       styles,
       disliked,
@@ -912,10 +910,9 @@ export default function Home({ onCreatePlan, isCreating = false }) {
               <button
                 type="button"
                 onClick={handleCreatePlan}
-                disabled={isCreating}
-                className="flex-1 rounded-2xl bg-sky-500 px-6 py-4 text-sm font-bold text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex-1 rounded-2xl bg-sky-500 px-6 py-4 text-sm font-bold text-white transition hover:bg-sky-600"
               >
-                {isCreating ? "백엔드에 전송 중..." : "여행 계획 만들기"}
+                여행 계획 만들기
               </button>
 
             </div>
