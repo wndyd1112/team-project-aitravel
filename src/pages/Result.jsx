@@ -480,78 +480,39 @@ function SortablePlace({
 
 
         {/* 장소 내용 */}
-        <div className="min-w-0 flex-1">
-<div
-  className="min-w-0 flex-1"
-  onClick={(e) => e.stopPropagation()}
->
-  {place.isNew ? (
-    <div className="space-y-2">
-      <input
-        autoFocus
-        value={place.name}
-        onChange={(e) =>
-          handleChange(
-            place.id,
-            "name",
-            e.target.value
-          )
-        }
-        placeholder="장소 이름을 입력하세요"
-        className="w-full rounded-lg border px-3 py-2 font-semibold outline-none focus:border-sky-400"
-      />
+        <div
+          className="min-w-0 flex-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {place.isNew ? (
+            <div className="space-y-2">
+              <input
+                autoFocus
+                value={place.name}
+                onChange={(e) =>
+                  handleChange(place.id, "name", e.target.value)
+                }
+                placeholder="장소 이름을 입력하세요"
+                className="w-full rounded-lg border px-3 py-2 font-semibold outline-none focus:border-sky-400"
+              />
 
-      <textarea
-        value={place.description}
-        onChange={(e) =>
-          handleChange(
-            place.id,
-            "description",
-            e.target.value
-          )
-        }
-        placeholder="장소에 대한 간단한 설명을 입력하세요"
-        rows={2}
-        className="w-full resize-none rounded-lg border px-3 py-2 text-sm outline-none focus:border-sky-400"
-      />
-    </div>
-  ) : (
-    <>
-      <div className="flex items-center gap-2">
-        {place.icon && (
-          <place.icon
-            size={18}
-            className="text-sky-500"
-          />
-        )}
-
-        <h3 className="font-bold text-gray-900">
-          {place.name}
-        </h3>
-      </div>
-
-      <p className="mt-1 text-sm text-gray-500">
-        {place.description}
-      </p>
-
-      <div className="mt-2 text-xs font-medium text-sky-500">
-        {place.category}
-      </div>
-    </>
-  )}
-</div>
-         {(   <>
+              <textarea
+                value={place.description}
+                onChange={(e) =>
+                  handleChange(place.id, "description", e.target.value)
+                }
+                placeholder="장소에 대한 간단한 설명을 입력하세요"
+                rows={2}
+                className="w-full resize-none rounded-lg border px-3 py-2 text-sm outline-none focus:border-sky-400"
+              />
+            </div>
+          ) : (
+            <>
               <div className="flex items-center gap-2">
                 {place.icon && (
-                  <place.icon
-                    size={18}
-                    className="text-sky-500"
-                  />
+                  <place.icon size={18} className="text-sky-500" />
                 )}
-
-                <h3 className="font-bold text-gray-900">
-                  {place.name}
-                </h3>
+                <h3 className="font-bold text-gray-900">{place.name}</h3>
               </div>
 
               <p className="mt-1 text-sm text-gray-500">
@@ -563,9 +524,7 @@ function SortablePlace({
               </div>
             </>
           )}
-
         </div>
-
 
         {/* 삭제 버튼 */}
         {isEditing && (

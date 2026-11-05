@@ -1,17 +1,31 @@
-const API_URL = "http://10.23.244.156:8000/trips";
 
-export async function createTravelPlan(travelData) {
-  const response = await fetch(API_URL, {
+const API_BASE_URL = "https://team-project-aitravel.onrender.com"
+
+async function postTravelData(endpoint, travelData) {
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(travelData),
-  });
+  })
 
   if (!response.ok) {
-    throw new Error("여행 일정 생성에 실패했습니다.");
+    const errorText = await response.text()
+    throw new Error(
+      `${endpoint} 요청 실패 (${response.status}): ${errorText}`
+    )
   }
 
-  return await response.json();
+  return response.json()
+}
+
+// 전체 여행 일정 생성
+export function createTravelPlan(travelData) {
+  return postTravelData("/trips", travelData)
+}
+
+// 여행 스타일별 장소 추천
+export function getPlacesByStyles(travelData) {
+  return postTravelData("/places-by-styles", travelData)
 }

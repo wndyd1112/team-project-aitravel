@@ -4,15 +4,64 @@ import Start from "./pages/Start"
 import Home from "./pages/Home"
 import Result from "./pages/Result"
 import Confirmed from "./pages/Confirmed"
-import { createTravelPlan } from "./api/travel"
+import { createTravelPlan, getPlacesByStyles } from "./api/travel"
 
 function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
   const [step, setStep] = useState(0)
   const [travelData, setTravelData] = useState(null)
   const [confirmed, setConfirmed] = useState(false)
-  const [isGenerating, setIsGenerating] = useState(false)
-const [apiError, setApiError] = useState("")
+  const [isLoading, setIsLoading] = useState(false)
+  const [apiError, setApiError] = useState("")
+
+  // Home에서 받은 입력값을 백엔드 요청 형식으로 변환
+  const handleCreatePlan = async (data) => {
+    const budgetMap = {
+      "10만원 이하": 100000,
+      "10만원 ~ 20만원": 150000,
+      "20만원 ~ 30만원": 250000,
+      "30만원 ~ 50만원": 400000,
+      "50만원 이상": 500000,
+    }
+
+    const requestData = {
+      destination: data.destination,
+      startDate: data.startDate,
+      endDate: data.endDate,
+      styles: data.styles,
+      disliked: data.disliked || "",
+      transport: data.transport,
+      people: Number(data.people),
+      budget: typeof data.budget === "number"
+        ? data.budget
+        : budgetMap[data.budget] ?? 0,
+    }
+
+    setIsLoading(true)
+    setApiError("")
+
+    try {
+      // 두 API에 같은 여행 조건을 전달
+      const [tripResponse, placesResponse] = await Promise.all([
+        createTravelPlan(requestData),
+        getPlacesByStyles(requestData),
+      ])
+
+      setTravelData({
+        ...data,
+        apiRequest: requestData,
+        tripResponse,
+        placesByStyles: placesResponse,
+      })
+      setStep(2)
+      setConfirmed(false)
+    } catch (error) {
+      console.error("여행 API 요청 오류:", error)
+      setApiError(error.message || "여행 정보를 불러오지 못했습니다.")
+    } finally {
+      setIsLoading(false)
+    }
+  }
 
   // 화면이 바뀔 때 항상 맨 위로 이동
   useEffect(() => {
@@ -196,44 +245,18 @@ const [apiError, setApiError] = useState("")
       )}
   {step === 1 && (
     <>
-      <Home
-        onCreatePlan={async (data) => {
-          setIsGenerating(true)
-          setApiError("")
-
-          try {
-            // 여행 정보를 백엔드로 전송
-            const result = await createTravelPlan(data)
-
-            // 입력 정보와 백엔드 응답 저장
-            setTravelData({
-              ...data,
-              apiResponse: result,
-            })
-
-            setStep(2)
-            setConfirmed(false)
-          } catch (error) {
-            console.error("여행 계획 생성 오류:", error)
-            setApiError(
-              error.message || "여행 계획 생성에 실패했습니다."
-            )
-          } finally {
-            setIsGenerating(false)
-          }
-        }}
-      />
-
-      {isGenerating && (
-        <p className="p-4 text-center text-blue-600">
-          여행 계획을 생성하고 있습니다...
-        </p>
+      <Home onCreatePlan={handleCreatePlan} />
+      {isLoading && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/30">
+          <div className="rounded-2xl bg-white px-8 py-6 font-semibold text-gray-700 shadow-xl">
+            여행 정보를 불러오는 중입니다...
+          </div>
+        </div>
       )}
-
       {apiError && (
-        <p className="p-4 text-center text-red-600">
+        <div className="fixed bottom-6 left-1/2 z-[110] w-[min(90%,500px)] -translate-x-1/2 rounded-xl bg-red-50 px-5 py-4 text-sm text-red-600 shadow-lg">
           {apiError}
-        </p>
+        </div>
       )}
     </>
   )}
