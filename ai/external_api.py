@@ -11,7 +11,7 @@ from schemas import Location
 
 logger = logging.getLogger(__name__)
 
-NAVER_DIRECTIONS_URL = "https://naveropenapi.apigw.ntruss.com/map-direction/v5/driving"
+NAVER_DIRECTIONS_URL = "https://naveropenapi.apigw.ntruss.com/map-direction/v1/driving"
 ODSAY_TRANSIT_URL = "https://api.odsay.com/v1/api/searchPubTransPathT"
 DEFAULT_TIMEOUT = httpx.Timeout(8.0, connect=3.0)
 MAX_CONCURRENT_REQUESTS = 8
