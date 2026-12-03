@@ -146,10 +146,16 @@ async def fetch_duration_async(
         return origin_id, dest_id, math.ceil(total_minutes * 60)
 
     except (httpx.HTTPError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+        status_code = (
+            exc.response.status_code
+            if isinstance(exc, httpx.HTTPStatusError)
+            else None
+        )
         logger.warning(
-            "%s route lookup failed (%s); using straight-line estimate",
+            "%s route lookup failed (%s%s); using straight-line estimate",
             mode,
             type(exc).__name__,
+            f", status={status_code}" if status_code is not None else "",
         )
         seconds = calculate_haversine_minutes(
             origin,
