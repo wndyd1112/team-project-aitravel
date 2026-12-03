@@ -3,6 +3,7 @@ import os
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from routers import itinerary
 
@@ -23,6 +24,35 @@ app.add_middleware(
 
 # 라우터 연결 (prefix="/api/v1"이 내부 엔드포인트들에 공통 적용됨)
 app.include_router(itinerary.router)
+
+
+def custom_openapi():
+    """Document the same Bearer header enforced by the API middleware."""
+    if app.openapi_schema:
+        return app.openapi_schema
+
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+    )
+    schema.setdefault("components", {}).setdefault("securitySchemes", {})["BackendBearer"] = {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Use the backend token configured as AI_SERVICE_API_KEY.",
+    }
+    for path, path_item in schema.get("paths", {}).items():
+        if path.startswith("/api/"):
+            for operation in path_item.values():
+                if isinstance(operation, dict) and "responses" in operation:
+                    operation["security"] = [{"BackendBearer": []}]
+
+    app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = custom_openapi
 
 
 @app.middleware("http")
