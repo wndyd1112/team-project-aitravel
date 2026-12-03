@@ -1,17 +1,36 @@
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { Search, Bell, User, Menu, X } from "lucide-react"
 import Start from "./pages/Start"
 import Home from "./pages/Home"
 import Result from "./pages/Result"
-import Confirmed from "./pages/Confirmed"
 import { createTravelPlan } from "./api/travel"
+
+const SAVED_TRIP_KEY = "ai-travel-optimizer:saved-trip"
+
+const readSavedTrip = () => {
+  try {
+    const savedTrip = JSON.parse(localStorage.getItem(SAVED_TRIP_KEY) || "null")
+    return savedTrip?.travelData ? savedTrip : null
+  } catch {
+    return null
+  }
+}
+
+const writeSavedTrip = (savedTrip) => {
+  try {
+    localStorage.setItem(SAVED_TRIP_KEY, JSON.stringify(savedTrip))
+  } catch (error) {
+    console.error("여행 계획을 브라우저에 저장하지 못했습니다:", error)
+  }
+}
 
 function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
   const [step, setStep] = useState(0)
   const [travelData, setTravelData] = useState(null)
-  const [confirmed, setConfirmed] = useState(false)
+  const [savedTrip, setSavedTrip] = useState(readSavedTrip)
+  const [isTripChoiceOpen, setIsTripChoiceOpen] = useState(() => Boolean(readSavedTrip()))
 
   // 백엔드 요청 상태
   const [isCreating, setIsCreating] = useState(false)
@@ -28,20 +47,44 @@ function App() {
     return () => {
       window.history.scrollRestoration = "auto"
     }
-  }, [step, confirmed])
+  }, [step])
+
+  const handlePlanChange = useCallback((plan) => {
+    setSavedTrip((currentTrip) => {
+      if (!currentTrip?.travelData) return currentTrip
+      const nextTrip = {
+        ...currentTrip,
+        plan,
+        updatedAt: new Date().toISOString(),
+      }
+      writeSavedTrip(nextTrip)
+      return nextTrip
+    })
+  }, [])
+
+  const handleSaveTrip = () => {
+    if (savedTrip?.travelData) {
+      writeSavedTrip({ ...savedTrip, updatedAt: new Date().toISOString() })
+    }
+  }
+
+  const handleResumeTrip = () => {
+    if (!savedTrip?.travelData) return
+    setTravelData(savedTrip.travelData)
+    setStep(2)
+    setIsTripChoiceOpen(false)
+  }
+
+  const handleStartNewTrip = () => {
+    setTravelData(null)
+    setStep(1)
+    setIsTripChoiceOpen(false)
+  }
 
   // 여행 계획 생성 및 백엔드 전송
   const handleCreatePlan = async (data) => {
     setIsCreating(true)
 
-    // 예산 구간을 숫자로 변환
-    const budgetValues = {
-      "10만원 이하": 100000,
-      "10만원 ~ 20만원": 150000,
-      "20만원 ~ 30만원": 250000,
-      "30만원 ~ 50만원": 400000,
-      "50만원 이상": 500000,
-    }
 
     const requestData = {
       destination: data.destination,
@@ -56,20 +99,28 @@ function App() {
       styles: data.styles,
       disliked: data.disliked,
       transport: data.transport,
-      people: Number(data.people),
-      budget: budgetValues[data.budget],
     }
 
     try {
       const result = await createTravelPlan(requestData)
 
-      setTravelData({
+      const nextTravelData = {
         ...requestData,
+        // 좌표는 프론트 지도에 사용하고 여행 생성 API 요청에는 포함하지 않습니다.
+        startPlaceLocation: data.arrivalLocation || null,
+        endPlaceLocation: data.departureLocation || null,
         result,
-      })
+      }
+      const nextSavedTrip = {
+        travelData: nextTravelData,
+        plan: null,
+        updatedAt: new Date().toISOString(),
+      }
+      setTravelData(nextTravelData)
+      setSavedTrip(nextSavedTrip)
+      writeSavedTrip(nextSavedTrip)
 
       setStep(2)
-      setConfirmed(false)
     } catch (error) {
       console.error("여행 계획 생성 오류:", error)
       alert(`여행 계획 생성 실패: ${error.message}`)
@@ -102,8 +153,8 @@ function App() {
             type="button"
             onClick={() => {
               setTravelData(null)
-              setConfirmed(false)
               setStep(0)
+              setIsTripChoiceOpen(Boolean(savedTrip?.travelData))
             }}
             className="text-lg font-bold text-gray-900 hover:text-sky-600 transition"
           >
@@ -170,7 +221,7 @@ function App() {
               onClick={() => {
                 setStep(0)
                 setTravelData(null)
-                setConfirmed(false)
+                setIsTripChoiceOpen(Boolean(savedTrip?.travelData))
                 setIsSidebarOpen(false)
               }}
               className="w-full rounded-lg px-4 py-3 text-left font-medium transition hover:bg-gray-100"
@@ -184,7 +235,6 @@ function App() {
               onClick={() => {
                 setStep(1)
                 setTravelData(null)
-                setConfirmed(false)
                 setIsSidebarOpen(false)
               }}
               className="w-full rounded-lg px-4 py-3 text-left font-medium transition hover:bg-gray-100"
@@ -261,23 +311,54 @@ function App() {
         )}
 
         {/* 여행 결과 화면 */}
-        {step === 2 && !confirmed && (
+        {step === 2 && (
           <Result
             travelData={travelData}
+            initialPlan={savedTrip?.plan}
+            onPlanChange={handlePlanChange}
             onBack={() => setStep(1)}
-            onConfirm={() => setConfirmed(true)}
-          />
-        )}
-
-        {/* 확정된 여행 화면 */}
-        {step === 2 && confirmed && (
-          <Confirmed
-            travelData={travelData}
-            onBack={() => setConfirmed(false)}
+            onSave={handleSaveTrip}
           />
         )}
 
       </main>
+
+      {isTripChoiceOpen && savedTrip?.travelData && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 px-4 py-6 backdrop-blur-sm">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="trip-choice-title"
+            className="w-full max-w-md rounded-3xl bg-white p-7 shadow-2xl"
+          >
+            <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-100 text-2xl">✈️</div>
+            <p className="text-sm font-semibold text-sky-600">저장된 여행</p>
+            <h2 id="trip-choice-title" className="mt-1 text-2xl font-bold text-gray-900">
+              여행을 이어서 할까요?
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-gray-500">
+              {savedTrip.travelData.destination || "여행지 미정"}
+              {savedTrip.travelData.startDate ? ` · ${savedTrip.travelData.startDate}` : ""}
+              <br />일정과 방문 체크를 이 브라우저에서 불러올 수 있어요.
+            </p>
+            <div className="mt-7 grid gap-3">
+              <button
+                type="button"
+                onClick={handleResumeTrip}
+                className="rounded-xl bg-sky-600 px-4 py-3.5 font-semibold text-white shadow-sm transition hover:bg-sky-700"
+              >이어서 하기</button>
+              <button
+                type="button"
+                onClick={handleStartNewTrip}
+                className="rounded-xl border border-gray-200 px-4 py-3.5 font-semibold text-gray-700 transition hover:bg-gray-50"
+              >새 여행 계획하기</button>
+            </div>
+            <p className="mt-4 text-center text-xs text-gray-400">
+              저장 내용은 이 브라우저와 기기에 보관됩니다.
+            </p>
+          </section>
+        </div>
+      )}
     </div>
   )
 }

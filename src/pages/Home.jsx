@@ -1,6 +1,7 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { DayPicker } from "react-day-picker"
 import "react-day-picker/style.css"
+import { geocodeAddress, searchPlaces } from "../api/travel"
 
 import {
   Plane,
@@ -414,6 +415,54 @@ export default function Home({ onCreatePlan }) {
 
   const [arrivalPlace, setArrivalPlace] = useState("")
   const [departurePlace, setDeparturePlace] = useState("")
+  const [arrivalLocation, setArrivalLocation] = useState(null)
+  const [departureLocation, setDepartureLocation] = useState(null)
+  const [arrivalPlaceResults, setArrivalPlaceResults] = useState([])
+  const [departurePlaceResults, setDeparturePlaceResults] = useState([])
+
+  useEffect(() => {
+    if (arrivalPlace.trim().length < 2 || arrivalLocation?.name === arrivalPlace.trim()) {
+      setArrivalPlaceResults([])
+      return undefined
+    }
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      try {
+        let results = await searchPlaces(arrivalPlace)
+        if (!Array.isArray(results) || results.length === 0) {
+          const addresses = await geocodeAddress(arrivalPlace)
+          results = (Array.isArray(addresses) ? addresses : []).map((item) => ({ name: item.address || arrivalPlace, ...item }))
+        }
+        if (!cancelled) setArrivalPlaceResults(Array.isArray(results) ? results.slice(0, 5) : [])
+      } catch (error) {
+        if (!cancelled) setArrivalPlaceResults([])
+        console.error("여행 시작 장소 검색 실패:", error)
+      }
+    }, 300)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [arrivalPlace, arrivalLocation])
+
+  useEffect(() => {
+    if (departurePlace.trim().length < 2 || departureLocation?.name === departurePlace.trim()) {
+      setDeparturePlaceResults([])
+      return undefined
+    }
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      try {
+        let results = await searchPlaces(departurePlace)
+        if (!Array.isArray(results) || results.length === 0) {
+          const addresses = await geocodeAddress(departurePlace)
+          results = (Array.isArray(addresses) ? addresses : []).map((item) => ({ name: item.address || departurePlace, ...item }))
+        }
+        if (!cancelled) setDeparturePlaceResults(Array.isArray(results) ? results.slice(0, 5) : [])
+      } catch (error) {
+        if (!cancelled) setDeparturePlaceResults([])
+        console.error("여행 종료 장소 검색 실패:", error)
+      }
+    }, 300)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [departurePlace, departureLocation])
 
   const [arrivalDate, setArrivalDate] = useState("")
   const [departureDate, setDepartureDate] = useState("")
@@ -425,8 +474,6 @@ export default function Home({ onCreatePlan }) {
   const [disliked, setDisliked] = useState("")
 
   const [transport, setTransport] = useState("")
-  const [people, setPeople] = useState("")
-  const [budget, setBudget] = useState("")
 
   const [isSubmitted, setIsSubmitted] = useState(false)
   const [step, setStep] = useState(1)
@@ -633,13 +680,6 @@ export default function Home({ onCreatePlan }) {
       return
     }
 
-    if (styles.length === 0) {
-      alert(
-        "여행 스타일을 하나 이상 선택해주세요."
-      )
-      return
-    }
-
     setDestination(
       `${arrivalSido} ${arrivalSigungu}`
     )
@@ -649,20 +689,17 @@ export default function Home({ onCreatePlan }) {
 
 
   const handleSubmit = () => {
-    if (!transport) {
+    if (styles.length === 0) {
       alert(
-        "여행 중 이동수단을 선택해주세요."
+        "여행 스타일을 하나 이상 선택해주세요."
       )
       return
     }
 
-    if (!people) {
-      alert("여행 인원을 선택해주세요.")
-      return
-    }
-
-    if (!budget) {
-      alert("여행 예산을 선택해주세요.")
+    if (!transport) {
+      alert(
+        "여행 중 이동수단을 선택해주세요."
+      )
       return
     }
 
@@ -676,17 +713,25 @@ export default function Home({ onCreatePlan }) {
       startDate: arrivalDate,
       endDate: departureDate,
 
-      // 백엔드에서 사용하는 필드명으로 전달
+      // 화면에서 사용하는 기존 이름
+      arrivalPlace,
+      arrivalLocation,
+      arrivalDate,
+      arrivalTime,
+      departurePlace,
+      departureLocation,
+      departureDate,
+      departureTime,
+
+      // 백엔드에서 사용하는 이름
       startPlace: arrivalPlace,
-      startTime: arrivalTime,
       endPlace: departurePlace,
+      startTime: arrivalTime,
       endTime: departureTime,
 
       styles,
       disliked,
       transport,
-      people,
-      budget,
     })
   }
 
@@ -861,38 +906,7 @@ export default function Home({ onCreatePlan }) {
 
               </div>
 
-
-              {/* 인원 / 예산 */}
-              <div className="grid gap-5 sm:grid-cols-2">
-
-                <div className="rounded-2xl bg-gray-50 p-5">
-
-                  <p className="text-sm font-medium text-gray-400">
-                    여행 인원
-                  </p>
-
-                  <p className="mt-1 font-semibold text-gray-800">
-                    {people}명
-                  </p>
-
-                </div>
-
-                <div className="rounded-2xl bg-gray-50 p-5">
-
-                  <p className="text-sm font-medium text-gray-400">
-                    여행 예산
-                  </p>
-
-                  <p className="mt-1 font-semibold text-gray-800">
-                    {budget}
-                  </p>
-
-                </div>
-
-              </div>
-
             </div>
-
 
             <div className="mt-10 flex gap-3">
 
@@ -900,7 +914,7 @@ export default function Home({ onCreatePlan }) {
                 type="button"
                 onClick={() => {
                   setIsSubmitted(false)
-                  setStep(1)
+                  setStep(2)
                 }}
                 className="flex-1 rounded-2xl border border-gray-200 bg-white px-6 py-4 text-sm font-bold text-gray-600 transition hover:bg-gray-50"
               >
@@ -952,7 +966,7 @@ export default function Home({ onCreatePlan }) {
               </h1>
 
               <p className="mt-3 text-sm text-gray-500">
-                여행지와 일정, 여행 스타일을 입력하면
+                여행지와 여행 일정을 입력하면
                 <br />
                 나에게 맞는 여행 계획을 만들어드려요.
               </p>
@@ -1180,9 +1194,8 @@ export default function Home({ onCreatePlan }) {
                     </label>
 
                     <input
-                      list="arrival-place-options"
                       value={arrivalPlace}
-                      onChange={(e) => setArrivalPlace(e.target.value)}
+                      onChange={(e) => { setArrivalPlace(e.target.value); setArrivalLocation(null) }}
                       placeholder={
                         arrivalSido && arrivalSigungu
                           ? "추천 장소를 선택하거나 직접 입력하세요"
@@ -1191,16 +1204,19 @@ export default function Home({ onCreatePlan }) {
                       disabled={!arrivalSido || !arrivalSigungu}
                       className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm outline-none focus:border-sky-500 disabled:bg-gray-100 disabled:text-gray-400"
                     />
-                    <datalist id="arrival-place-options">
-                      {(recommendedPlacesByRegion[arrivalSido] || []).map(
-                        (place) => (
-                          <option key={place} value={place} />
-                        )
-                      )}
-                    </datalist>
+                    {arrivalPlaceResults.length > 0 && (
+                      <div className="mt-2 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                        {arrivalPlaceResults.map((place, index) => (
+                          <button key={`${place.name}-${index}`} type="button" onClick={() => { setArrivalPlace(place.name); setArrivalLocation(place); setArrivalPlaceResults([]) }} className="block w-full border-b border-gray-100 px-4 py-3 text-left last:border-0 hover:bg-sky-50">
+                            <span className="block text-sm font-semibold text-gray-800">{place.name}</span>
+                            <span className="mt-0.5 block text-xs text-gray-500">{place.address}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <p className="mt-2 text-xs text-gray-400">
                       {arrivalSido && arrivalSigungu
-                        ? `${arrivalSido} 추천 장소예요. 목록에 없으면 장소 이름을 직접 입력할 수 있어요.`
+                        ? "장소명을 입력하고 검색 결과를 선택하면 시작 위치가 지도에 정확히 표시돼요."
                         : "여행 지역을 선택하면 해당 지역의 교통 거점을 추천해요."}
                     </p>
 
@@ -1459,9 +1475,8 @@ export default function Home({ onCreatePlan }) {
                     </label>
 
                     <input
-                      list="departure-place-options"
                       value={departurePlace}
-                      onChange={(e) => setDeparturePlace(e.target.value)}
+                      onChange={(e) => { setDeparturePlace(e.target.value); setDepartureLocation(null) }}
                       placeholder={
                         arrivalSido && arrivalSigungu
                           ? "추천 장소를 선택하거나 직접 입력하세요"
@@ -1470,15 +1485,18 @@ export default function Home({ onCreatePlan }) {
                       disabled={!arrivalSido || !arrivalSigungu}
                       className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm outline-none focus:border-sky-500 disabled:bg-gray-100 disabled:text-gray-400"
                     />
-                    <datalist id="departure-place-options">
-                      {(recommendedPlacesByRegion[arrivalSido] || []).map(
-                        (place) => (
-                          <option key={place} value={place} />
-                        )
-                      )}
-                    </datalist>
+                    {departurePlaceResults.length > 0 && (
+                      <div className="mt-2 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                        {departurePlaceResults.map((place, index) => (
+                          <button key={`${place.name}-${index}`} type="button" onClick={() => { setDeparturePlace(place.name); setDepartureLocation(place); setDeparturePlaceResults([]) }} className="block w-full border-b border-gray-100 px-4 py-3 text-left last:border-0 hover:bg-sky-50">
+                            <span className="block text-sm font-semibold text-gray-800">{place.name}</span>
+                            <span className="mt-0.5 block text-xs text-gray-500">{place.address}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <p className="mt-2 text-xs text-gray-400">
-                      여행 종료 장소와 별개로 선택할 수 있어요. 목록에 없으면 직접 입력하세요.
+                      검색 결과를 선택하면 종료 위치가 지도에 표시돼요.
                     </p>
 
                   </div>
@@ -1722,6 +1740,38 @@ export default function Home({ onCreatePlan }) {
             </div>
 
 
+            {/* 다음 */}
+            <button
+              type="button"
+              onClick={handleNext}
+              className="w-full rounded-2xl bg-sky-500 px-6 py-4 text-sm font-bold text-white transition hover:bg-sky-600"
+            >
+              다음 단계 →
+            </button>
+
+          </div>
+        )}
+
+
+        {/* =========================
+            STEP 2
+        ========================== */}
+        {step === 2 && (
+          <div className="rounded-3xl bg-white p-8 shadow-xl">
+
+            <div className="mb-8">
+
+              <h2 className="text-2xl font-bold text-gray-900">
+                ✨ 여행 취향과 이동 정보를 알려주세요
+              </h2>
+
+              <p className="mt-2 text-sm text-gray-500">
+                원하는 여행 스타일과 이동수단을 선택해주세요.
+              </p>
+
+            </div>
+
+
             {/* =========================
                 여행 스타일
             ========================== */}
@@ -1820,36 +1870,6 @@ export default function Home({ onCreatePlan }) {
             </div>
 
 
-            {/* 다음 */}
-            <button
-              type="button"
-              onClick={handleNext}
-              className="w-full rounded-2xl bg-sky-500 px-6 py-4 text-sm font-bold text-white transition hover:bg-sky-600"
-            >
-              다음 단계 →
-            </button>
-
-          </div>
-        )}
-
-
-        {/* =========================
-            STEP 2
-        ========================== */}
-        {step === 2 && (
-          <div className="rounded-3xl bg-white p-8 shadow-xl">
-
-            <div className="mb-8">
-
-              <h2 className="text-2xl font-bold text-gray-900">
-                🚗 여행 중 이동 정보를 알려주세요
-              </h2>
-
-              <p className="mt-2 text-sm text-gray-500">
-                여행지 안에서 주로 어떤 방법으로 이동하시나요?
-              </p>
-
-            </div>
 
 
             {/* 이동수단 */}
@@ -1911,103 +1931,6 @@ export default function Home({ onCreatePlan }) {
               </div>
 
             </div>
-
-
-            {/* 인원 */}
-            <div className="mb-8">
-
-              <label className="mb-3 block text-lg font-semibold text-gray-800">
-                👥 여행 인원
-              </label>
-
-              <select
-                value={people}
-                onChange={(e) =>
-                  setPeople(
-                    e.target.value
-                  )
-                }
-                className="w-full rounded-2xl border border-gray-200 bg-white px-4 py-4 text-sm outline-none focus:border-sky-500"
-              >
-
-                <option value="">
-                  선택해주세요
-                </option>
-
-                <option value="1">
-                  1명
-                </option>
-
-                <option value="2">
-                  2명
-                </option>
-
-                <option value="3">
-                  3명
-                </option>
-
-                <option value="4">
-                  4명
-                </option>
-
-                <option value="5">
-                  5명
-                </option>
-
-                <option value="6">
-                  6명 이상
-                </option>
-
-              </select>
-
-            </div>
-
-
-            {/* 예산 */}
-            <div className="mb-8">
-
-              <label className="mb-3 block text-lg font-semibold text-gray-800">
-                💰 1인당 여행 예산
-              </label>
-
-              <select
-                value={budget}
-                onChange={(e) =>
-                  setBudget(
-                    e.target.value
-                  )
-                }
-                className="w-full rounded-2xl border border-gray-200 bg-white px-4 py-4 text-sm outline-none focus:border-sky-500"
-              >
-
-                <option value="">
-                  선택해주세요
-                </option>
-
-                <option value="10만원 이하">
-                  10만원 이하
-                </option>
-
-                <option value="10만원 ~ 20만원">
-                  10만원 ~ 20만원
-                </option>
-
-                <option value="20만원 ~ 30만원">
-                  20만원 ~ 30만원
-                </option>
-
-                <option value="30만원 ~ 50만원">
-                  30만원 ~ 50만원
-                </option>
-
-                <option value="50만원 이상">
-                  50만원 이상
-                </option>
-
-              </select>
-
-            </div>
-
 
             {/* 버튼 */}
             <div className="flex gap-3">
