@@ -1,32 +1,102 @@
-from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+﻿from typing import List, Optional
 
-class LocationInput(BaseModel):
-    id: str = Field(..., description="장소 ID")
-    name: str = Field(..., description="장소명")
-    category: str = Field(..., description="카테고리 (RESTAURANT, CAFE, ATTRACTION, CAFE_BAKERY, EXPERIENCE 등)")
-    latitude: float = Field(..., description="위도")
-    longitude: float = Field(..., description="경도")
-    rank: Optional[int] = Field(None, description="한국관광 데이터랩 맛집/관광지 순위 (1~50위, 없으면 None)")
+from pydantic import BaseModel, ConfigDict, Field
 
-class TravelRequest(BaseModel):
-    start_time: str = Field("09:00", description="일정 시작 시각 (HH:MM)")
-    travel_mode: str = Field("CAR", description="이동 수단: CAR, TRANSIT, WALK")
-    weights: Dict[str, float] = Field(default_factory=dict, description="사용자 취향 가중치")
-    locations: List[LocationInput] = Field(..., description="방문 후보 장소 목록")
-    duration_matrix: Dict[str, Dict[str, int]] = Field(default_factory=dict, description="장소 간 이동시간 Matrix (분 단위)")
 
-class ScheduledItem(BaseModel):
-    location_id: str
-    location_name: str
-    category: str
+class Location(BaseModel):
+    id: int
+    name: str
+    latitude: float
+    longitude: float
+    style: str
+    address: Optional[str] = None
+    # General place popularity rank; used for wait-time and rating estimates.
+    rank: Optional[int] = 999
+    # Rank relative to the current anchor in the related-tourism API result.
+    related_rank: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=50,
+        description="연관 관광지 API에서 현재 기준 장소를 바탕으로 받은 순위",
+    )
+
+
+class ItineraryPreferences(BaseModel):
+    styles: List[str] = Field(default_factory=list)
+    transport: str = "TRANSIT"
+
+
+class ItineraryRequest(BaseModel):
+    destination: str
+    startDate: str
+    endDate: str
+    startTime: str = "09:00"
+    endTime: str = "21:00"
+
+    # Frontend preferences passed through the backend.
+    styles: List[str] = Field(default_factory=list)
+    disliked: Optional[str] = ""
+    transport: str = "TRANSIT"
+    people: int = 1
+    budget: int = 0
+    startPlace: Optional[str] = ""
+    endPlace: Optional[str] = ""
+
+    # Candidate pool and starting point supplied by the backend.
+    startLocation: Location = Field(
+        description="필수 출발 위치의 좌표 정보",
+    )
+    locations: List[Location] = Field(
+        default_factory=list,
+        description="백엔드가 수집해 전달한 일정 후보 장소 목록",
+    )
+
+
+class ScheduleItem(BaseModel):
+    location: Location
     arrival_time: str
-    wait_time_min: int
-    stay_duration_min: int
     departure_time: str
+    stay_duration_minutes: int
+    wait_time_minutes: int
+    travel_time_from_prev_minutes: int
     estimated_rating: float
 
-class OptimizationResponse(BaseModel):
-    status: str = "SUCCESS"
-    total_duration_min: int
-    timeline: List[ScheduledItem]
+
+class DaySchedule(BaseModel):
+    day: int
+    date: str
+    schedule: List[ScheduleItem]
+
+
+class ItineraryResponse(BaseModel):
+    days: List[DaySchedule]
+    total_locations: int
+    total_travel_time_minutes: int
+
+
+
+class FixedVisit(BaseModel):
+    """A user-selected visit that must remain in the revised itinerary."""
+    day: int = Field(ge=1)
+    location: Location
+    arrival_time: str = Field(description="HH:MM")
+    departure_time: Optional[str] = Field(default=None, description="HH:MM; omitted to use the estimated visit duration")
+    allow_repeat: bool = Field(default=False, alias="allowRepeat", description="사용자가 같은 장소의 반복 방문을 명시적으로 원하는 경우 true")
+
+
+class ItineraryRevisionRequest(BaseModel):
+    """Rebuild an itinerary while preserving user-pinned visits."""
+    itinerary_request: ItineraryRequest = Field(alias="itineraryRequest")
+    current_itinerary: ItineraryResponse = Field(alias="currentItinerary")
+    regenerate_from_day: int = Field(ge=1, alias="regenerateFromDay")
+    regenerate_scope: str = Field(default="DAY", alias="regenerateScope", description="DAY: 지정한 하루만, FROM_TIME: 지정 시간 이후 전 일정, TRIP: 전체 일정")
+    regenerate_from_time: Optional[str] = Field(default=None, alias="regenerateFromTime", description="HH:MM; preserve earlier visits on this day")
+    fixed_visits: List[FixedVisit] = Field(default_factory=list, alias="fixedVisits")
+    excluded_location_ids: List[int] = Field(default_factory=list, alias="excludedLocationIds")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+
+
+
