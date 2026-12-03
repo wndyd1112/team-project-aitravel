@@ -27,8 +27,8 @@ app.include_router(itinerary.router)
 
 @app.middleware("http")
 async def require_backend_api_key(request: Request, call_next):
-    # Keep only the health-check endpoint public for Render.
-    if request.url.path == "/":
+    # Keep health checks and API documentation public; itinerary routes remain protected.
+    if request.url.path in {"/", "/docs", "/openapi.json", "/redoc"}:
         return await call_next(request)
 
     expected_key = os.getenv("AI_SERVICE_API_KEY")
