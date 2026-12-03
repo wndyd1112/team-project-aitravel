@@ -1,5 +1,9 @@
-from fastapi import FastAPI
+import hmac
+import os
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from routers import itinerary
 
 app = FastAPI(
@@ -19,6 +23,31 @@ app.add_middleware(
 
 # 라우터 연결 (prefix="/api/v1"이 내부 엔드포인트들에 공통 적용됨)
 app.include_router(itinerary.router)
+
+
+@app.middleware("http")
+async def require_backend_api_key(request: Request, call_next):
+    # Keep only the health-check endpoint public for Render.
+    if request.url.path == "/":
+        return await call_next(request)
+
+    expected_key = os.getenv("AI_SERVICE_API_KEY")
+    if not expected_key:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "AI service authentication is not configured."},
+        )
+
+    authorization = request.headers.get("Authorization", "")
+    scheme, _, supplied_key = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(supplied_key, expected_key):
+        return JSONResponse(
+            status_code=401,
+            headers={"WWW-Authenticate": "Bearer"},
+            content={"detail": "A valid backend API token is required."},
+        )
+
+    return await call_next(request)
 
 
 @app.get("/")

@@ -13,3 +13,5 @@ services:
         sync: false
       - key: ODSAY_API_KEY
         sync: false
+      - key: AI_SERVICE_API_KEY
+        sync: false
