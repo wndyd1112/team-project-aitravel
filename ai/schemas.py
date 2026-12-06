@@ -52,6 +52,33 @@ class ItineraryRequest(BaseModel):
     )
 
 
+class RouteSegment(BaseModel):
+    """One user-displayable segment in a selected route between two visits."""
+    transport_mode: str = Field(description="WALK, BUS, SUBWAY, DRIVING 등 구간 이동수단")
+    line_name: Optional[str] = None
+    start_name: Optional[str] = None
+    end_name: Optional[str] = None
+    duration_minutes: int = 0
+    distance_meters: Optional[float] = None
+    station_count: Optional[int] = None
+    direction: Optional[str] = None
+    instruction: Optional[str] = None
+    start_latitude: Optional[float] = None
+    start_longitude: Optional[float] = None
+    end_latitude: Optional[float] = None
+    end_longitude: Optional[float] = None
+
+
+class TravelRouteInfo(BaseModel):
+    """Route details for the leg from the previous scheduled place."""
+    transport_mode: str = Field(description="요청된 이동수단: TRANSIT, DRIVING, WALK")
+    duration_minutes: int
+    distance_meters: Optional[float] = None
+    transfer_count: Optional[int] = None
+    route_source: str = Field(description="ODSAY, NAVER 또는 ESTIMATE")
+    segments: List[RouteSegment] = Field(default_factory=list)
+
+
 class ScheduleItem(BaseModel):
     location: Location
     arrival_time: str
@@ -60,6 +87,10 @@ class ScheduleItem(BaseModel):
     wait_time_minutes: int
     travel_time_from_prev_minutes: int
     estimated_rating: float
+    route_from_prev: Optional[TravelRouteInfo] = Field(
+        default=None,
+        description="이전 장소에서 현재 장소까지의 선택된 경로 상세. 하루 첫 장소는 출발지 기준",
+    )
 
 
 class DaySchedule(BaseModel):
@@ -95,8 +126,3 @@ class ItineraryRevisionRequest(BaseModel):
     excluded_location_ids: List[int] = Field(default_factory=list, alias="excludedLocationIds")
 
     model_config = ConfigDict(populate_by_name=True)
-
-
-
-
-

@@ -6,7 +6,7 @@ from typing import Dict, List, Optional, Tuple
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from external_api import fetch_travel_times_async
+from external_api import fetch_travel_routes_async
 from optimizer import CSPOptimizer
 from schemas import (
     DaySchedule,
@@ -16,6 +16,7 @@ from schemas import (
     ItineraryRequest,
     ItineraryResponse,
     Location,
+    TravelRouteInfo,
     ScheduleItem,
 )
 
@@ -93,7 +94,7 @@ async def optimize_itinerary(request: ItineraryRequest):
         pending_by_id[str(location.id)] = location
     pending = list(pending_by_id.values())
     scheduled_ids = set()
-    route_cache: Dict[Tuple[str, str, str], int] = {}
+    route_cache: Dict[Tuple[str, str, str], TravelRouteInfo] = {}
     schedule_days: List[DaySchedule] = []
     total_travel_time_min = 0
 
@@ -122,22 +123,27 @@ async def optimize_itinerary(request: ItineraryRequest):
                 ]
                 if missing:
                     try:
-                        travel_times = await fetch_travel_times_async(
+                        travel_routes = await fetch_travel_routes_async(
                             current_location,
                             missing,
                             request.transport,
                         )
                     except Exception:
-                        travel_times = {}
+                        travel_routes = {}
                     for location in missing:
-                        duration = travel_times.get(str(location.id))
-                        if duration is None:
-                            duration = optimizer.get_travel_time(current_location, location)
-                        route_cache[(*cache_prefix, str(location.id))] = duration
+                        route = travel_routes.get(str(location.id))
+                        if route is None:
+                            route = TravelRouteInfo(
+                                transport_mode=request.transport.upper(),
+                                duration_minutes=optimizer.get_travel_time(current_location, location),
+                                route_source="ESTIMATE",
+                            )
+                        route_cache[(*cache_prefix, str(location.id))] = route
 
                 feasible = []
                 for location, base_score in batch:
-                    travel_time = route_cache[(*cache_prefix, str(location.id))]
+                    route = route_cache[(*cache_prefix, str(location.id))]
+                    travel_time = route.duration_minutes
                     arrival_time = current_time + timedelta(minutes=travel_time)
                     rank = location.rank if location.rank is not None else 999
                     wait_time = optimizer.calculate_wait_time(rank, arrival_time.hour)
@@ -195,6 +201,9 @@ async def optimize_itinerary(request: ItineraryRequest):
                     wait_time_minutes=wait_time,
                     travel_time_from_prev_minutes=travel_time,
                     estimated_rating=optimizer.calculate_rating(rank),
+                    route_from_prev=route_cache.get(
+                        (*cache_prefix, str(location.id))
+                    ),
                 )
             )
             scheduled_ids.add(str(location.id))
@@ -271,15 +280,22 @@ async def reoptimize_day_schedule(request: DayModifyRequest):
 
 
 
-async def _route_minutes(origin: Location, destinations: List[Location], transport: str, optimizer: CSPOptimizer, cache: dict) -> Dict[int, int]:
+async def _route_details(origin: Location, destinations: List[Location], transport: str, optimizer: CSPOptimizer, cache: dict) -> Dict[int, TravelRouteInfo]:
     missing = [loc for loc in destinations if (origin.id, loc.id, transport) not in cache]
     if missing:
         try:
-            values = await fetch_travel_times_async(origin, missing, transport)
+            values = await fetch_travel_routes_async(origin, missing, transport)
         except Exception:
             values = {}
         for loc in missing:
-            cache[(origin.id, loc.id, transport)] = values.get(str(loc.id), optimizer.get_travel_time(origin, loc))
+            route = values.get(str(loc.id))
+            if route is None:
+                route = TravelRouteInfo(
+                    transport_mode=transport.upper(),
+                    duration_minutes=optimizer.get_travel_time(origin, loc),
+                    route_source="ESTIMATE",
+                )
+            cache[(origin.id, loc.id, transport)] = route
     return {loc.id: cache[(origin.id, loc.id, transport)] for loc in destinations}
 
 
@@ -293,10 +309,11 @@ async def _fill_revision_window(
     while pending and current_time < window_end:
         ranked = optimizer.filter_and_rank_by_csp(current_location, pending)
         shortlist = [loc for loc, _ in ranked[:ROUTE_SHORTLIST_SIZE]]
-        leg_times = await _route_minutes(current_location, shortlist, transport, optimizer, route_cache)
+        leg_routes = await _route_details(current_location, shortlist, transport, optimizer, route_cache)
         chosen = None
         for location, base_score in ranked[:ROUTE_SHORTLIST_SIZE]:
-            travel = leg_times[location.id]
+            route = leg_routes[location.id]
+            travel = route.duration_minutes
             arrival = current_time + timedelta(minutes=travel)
             rank = location.rank or 999
             wait = optimizer.calculate_wait_time(rank, arrival.hour)
@@ -306,23 +323,24 @@ async def _fill_revision_window(
                 continue
             if next_fixed is not None:
                 fixed, fixed_arrival, _fixed_departure = next_fixed
-                onward = (await _route_minutes(location, [fixed.location], transport, optimizer, route_cache))[fixed.location.id]
+                onward = (await _route_details(location, [fixed.location], transport, optimizer, route_cache))[fixed.location.id].duration_minutes
                 if departure + timedelta(minutes=onward) > fixed_arrival:
                     continue
             distance = optimizer._haversine_distance(current_location, location)
             score = base_score + min(distance * 1.5, 30.0) - travel * TRAVEL_TIME_SCORE_WEIGHT
-            option = (score, -travel, location, travel, arrival, wait, stay, departure)
+            option = (score, -travel, location, travel, arrival, wait, stay, departure, route)
             if chosen is None or option[:2] > chosen[:2]:
                 chosen = option
         if chosen is None:
             break
-        _score, _tie, location, travel, arrival, wait, stay, departure = chosen
+        _score, _tie, location, travel, arrival, wait, stay, departure, route = chosen
         rank = location.rank or 999
         result.append(ScheduleItem(
             location=location, arrival_time=arrival.strftime('%H:%M'),
             departure_time=departure.strftime('%H:%M'), stay_duration_minutes=stay,
             wait_time_minutes=wait, travel_time_from_prev_minutes=travel,
             estimated_rating=optimizer.calculate_rating(rank),
+            route_from_prev=route,
         ))
         pending = [loc for loc in pending if loc.id != location.id]
         current_location, current_time = location, departure
@@ -460,9 +478,11 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
             end_dt = datetime.combine(date, day_end)
             for fixed, arrival_t, departure_t in pins:
                 fixed_arrival = datetime.combine(date, arrival_t)
+                fixed_route = None
                 if day_num == request.regenerate_from_day and fixed_arrival.time() <= boundary_time:
                     segment = []
-                    travel = (await _route_minutes(current_location, [fixed.location], transport, optimizer, route_cache))[fixed.location.id]
+                    fixed_route = (await _route_details(current_location, [fixed.location], transport, optimizer, route_cache))[fixed.location.id]
+                    travel = fixed_route.duration_minutes
                     latest_departure = fixed_arrival - timedelta(minutes=travel)
                     if latest_departure > current_time:
                         current_time = latest_departure
@@ -472,7 +492,8 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
                         window_end=fixed_arrival, pending=pending, transport=transport, route_cache=route_cache,
                         next_fixed=(fixed, fixed_arrival, None),
                     )
-                    travel = (await _route_minutes(current_location, [fixed.location], transport, optimizer, route_cache))[fixed.location.id]
+                    fixed_route = (await _route_details(current_location, [fixed.location], transport, optimizer, route_cache))[fixed.location.id]
+                    travel = fixed_route.duration_minutes
                 items.extend(segment)
                 actual_arrival = current_time + timedelta(minutes=travel)
                 if actual_arrival > fixed_arrival:
@@ -487,6 +508,7 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
                     wait_time_minutes=int((fixed_arrival-actual_arrival).total_seconds()//60),
                     travel_time_from_prev_minutes=travel,
                     estimated_rating=optimizer.calculate_rating(fixed.location.rank or 999),
+                    route_from_prev=fixed_route,
                 ))
                 pending = [loc for loc in pending if loc.id != fixed.location.id]
                 current_location, current_time = fixed.location, departure
