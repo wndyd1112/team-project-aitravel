@@ -1501,6 +1501,29 @@ export default function Result({
                       <div className="space-y-3">
                         {day.places.map((place, placeIndex) => (
                           <Fragment key={place.id}>
+                            {placeIndex === 0 && (travelData?.startPlace || travelData?.arrivalPlace) && (() => {
+                              const startLocation = travelData?.startPlaceLocation || travelData?.startLocation || travelData?.arrivalLocation || {}
+                              const startName = travelData?.startPlace || travelData?.arrivalPlace
+                              const startTravelMinutes = Number(place.travel_time_from_prev_minutes ?? place.travelTimeFromPrevMinutes)
+                              const startPlace = {
+                                ...startLocation,
+                                id: startLocation.id ?? `stay-start-${day.id}`,
+                                name: "숙소 출발",
+                                address: startLocation.address || startLocation.roadAddress || startName,
+                              }
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenRoute(day, startPlace, place)}
+                                  className="group flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-left text-gray-500 hover:text-sky-700"
+                                  aria-label={`숙소 출발에서 ${place.name}까지 이동 정보 보기`}
+                                >
+                                  <span className="ml-[9px] h-5 border-l-2 border-dashed border-gray-200" />
+                                  <span className="inline-flex items-center gap-1 text-xs font-medium">숙소 출발 <ArrowRight size={13} /> 이동 정보</span>
+                                  {Number.isFinite(startTravelMinutes) && startTravelMinutes > 0 && <span className="text-xs font-semibold text-violet-700">약 {formatDuration(startTravelMinutes)}</span>}
+                                </button>
+                              )
+                            })()}
                             <SortablePlace
                               place={place}
                               isEditing={isEditing}
