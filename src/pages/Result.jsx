@@ -104,8 +104,11 @@ const normalizeCategory = (category = "") => {
   const value = String(category).toLowerCase()
   if (/카페|coffee|cafe|dessert/.test(value)) return "카페"
   if (/맛집|음식|식당|food|restaurant/.test(value)) return "맛집"
+  if (/역사|history|historic/.test(value)) return "역사"
+  if (/문화|culture/.test(value)) return "문화"
+  if (/액티비티|activity|activities/.test(value)) return "액티비티"
   if (/자연|공원|nature|park|beach/.test(value)) return "자연"
-  if (/관광|문화|attraction|landmark|museum/.test(value)) return "관광"
+  if (/관광|attraction|landmark|museum|tourism/.test(value)) return "관광"
   return category || "기타"
 }
 
@@ -170,7 +173,7 @@ const normalizeAIPlan = (response) => {
           endTime: String(end).slice(0, 5),
           visitDurationMinutes: Number.isFinite(visitMinutes) && visitMinutes > 0 ? visitMinutes : null,
           description: place.description || place.reason || place.desc || "",
-          category: normalizeCategory(place.category || place.type || place.kind || place.categoryName || place.category_name || ""),
+          category: normalizeCategory(place.style || place.category || place.type || place.kind || place.categoryName || place.category_name || nestedLocation.style || ""),
           latitude: place.latitude ?? place.lat ?? coordinates?.lat ?? coordinates?.latitude,
           longitude: place.longitude ?? place.lng ?? coordinates?.lng ?? coordinates?.longitude,
           move: place.move || place.route || place.routeInfo || place.route_info || place.routeDetails || place.route_details || place.directions || place.movement || place.moveInfo || place.move_info || place.legs || place.segments || place.steps,
@@ -1123,8 +1126,10 @@ export default function Result({
   <span className="mr-1 text-xs font-semibold text-gray-500">종류</span>
   {[
     { key: "all", label: "전체" },
-    { key: "coffee", label: "카페" },
-    { key: "food", label: "음식점" },
+    { key: "food", label: "맛집" },
+    { key: "history", label: "역사" },
+    { key: "culture", label: "문화" },
+    { key: "activity", label: "액티비티" },
     { key: "nature", label: "자연" },
     { key: "landmark", label: "관광" },
     { key: "pin", label: "기타" },
