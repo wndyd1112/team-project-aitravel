@@ -28,7 +28,6 @@ import {
   X,
   Search,
   Sparkles,
-  Pencil,
   CheckCircle2,
   Circle,
   ArrowRight,
@@ -690,12 +689,6 @@ export default function Result({
   const [isEditing, setIsEditing] =
     useState(false)
 
-  // 수정 방식 선택 및 AI 추천 안내 모달
-  const [isEditModeModalOpen, setIsEditModeModalOpen] =
-    useState(false)
-  const [isAiRecommendInfoOpen, setIsAiRecommendInfoOpen] =
-    useState(false)
-
   const [selectedPlace, setSelectedPlace] =
     useState(null)
 
@@ -709,6 +702,9 @@ export default function Result({
   const [selectedPlaceResult, setSelectedPlaceResult] = useState(null)
   const [isSearchingPlaces, setIsSearchingPlaces] = useState(false)
   const [isRevisingItinerary, setIsRevisingItinerary] = useState(false)
+  const [pendingNewPlace, setPendingNewPlace] = useState(null)
+  const [isAddChoiceOpen, setIsAddChoiceOpen] = useState(false)
+  const [regeneratingDayId, setRegeneratingDayId] = useState(null)
   const [newPlaceDescription, setNewPlaceDescription] =
     useState("")
   const [newPlaceCategory, setNewPlaceCategory] =
@@ -718,9 +714,11 @@ export default function Result({
   useEffect(() => {
     const query = placeSearchText.trim()
     if (!isPlaceSearchOpen || query.length < 2 || selectedPlaceResult?.name === query) {
-      setPlaceSearchResults([])
-      setIsSearchingPlaces(false)
-      return undefined
+      const timeoutId = window.setTimeout(() => {
+        setPlaceSearchResults([])
+        setIsSearchingPlaces(false)
+      }, 0)
+      return () => window.clearTimeout(timeoutId)
     }
     let cancelled = false
     const timer = setTimeout(async () => {
@@ -847,8 +845,15 @@ export default function Result({
     setIsPlaceSearchOpen(true)
   }
 
-  const handleConfirmAddPlace = async () => {
-    const selectedPlace = selectedPlaceResult
+  const handleConfirmAddPlace = () => {
+    if (!selectedPlaceResult || selectedDayIndex === null || isRevisingItinerary) return
+    setPendingNewPlace({ ...selectedPlaceResult, time: newPlaceVisitTime, category: newPlaceCategory, description: newPlaceDescription.trim() })
+    setIsPlaceSearchOpen(false)
+    setIsAddChoiceOpen(true)
+  }
+
+  const handleAddPlaceChoice = async (choice) => {
+    const selectedPlace = pendingNewPlace
 
     if (!selectedPlace || selectedDayIndex === null || isRevisingItinerary) return
 
@@ -864,16 +869,16 @@ export default function Result({
     }
 
     const newPlace = {
-      id: selectedPlace.id ?? `place-${Date.now()}`,
-      time: newPlaceVisitTime,
+      id: selectedPlace.id ?? `manual-${selectedDayIndex}-${selectedDay.places.length + 1}`,
+      time: selectedPlace.time || newPlaceVisitTime,
       name: selectedPlace.name,
       address: selectedPlace.address,
       latitude: Number(selectedPlace.latitude),
       longitude: Number(selectedPlace.longitude),
-      description: newPlaceDescription.trim(),
-      category: newPlaceCategory,
-      style: newPlaceCategory,
-      icon: categoryIcons[newPlaceCategory] || Landmark,
+      description: selectedPlace.description || "",
+      category: selectedPlace.category || newPlaceCategory,
+      style: selectedPlace.category || newPlaceCategory,
+      icon: categoryIcons[selectedPlace.category || newPlaceCategory] || Landmark,
     }
 
     const getCoordinates = (place) => {
@@ -922,7 +927,7 @@ export default function Result({
 
     setIsRevisingItinerary(true)
     try {
-      const revisionLocation = makeLocation(newPlace, -Date.now())
+      const revisionLocation = makeLocation(newPlace, -((selectedDayIndex + 1) * 100000 + selectedDay.places.length + 1))
       const currentScheduleDays = plan.map((day, dayIndex) => ({
         day: Number(day.id) || dayIndex + 1,
         date: day.date || getTravelDate(day),
@@ -983,6 +988,14 @@ export default function Result({
         startLocation,
         locations: [...currentLocations, revisionLocation],
       }
+      const keepExistingVisits = choice === "add-only"
+        ? currentScheduleDays.flatMap((day) => day.schedule.map((item) => ({
+          day: day.day,
+          location: item.location,
+          arrival_time: item.arrival_time,
+          departure_time: item.departure_time,
+        })))
+        : []
       const revisionRequest = {
         itineraryRequest: travelRequest,
         currentItinerary: {
@@ -991,8 +1004,10 @@ export default function Result({
           total_travel_time_minutes: currentScheduleDays.reduce((total, day) => total + day.schedule.reduce((sum, item) => sum + item.travel_time_from_prev_minutes, 0), 0),
         },
         regenerateFromDay: Number(selectedDay.id) || selectedDayIndex + 1,
-        regenerateScope: "DAY",
-        fixedVisits: [{
+        // Add-only fixes all existing visits so the backend can refresh routes without reshuffling stops.
+        regenerateScope: choice === "add-only" ? "DAY" : "FROM_TIME",
+        ...(choice === "replan-after" ? { regenerateFromTime: newPlaceVisitTime } : {}),
+        fixedVisits: [...keepExistingVisits, {
           day: Number(selectedDay.id) || selectedDayIndex + 1,
           location: revisionLocation,
           arrival_time: newPlaceVisitTime,
@@ -1010,6 +1025,8 @@ export default function Result({
       )))
       setActiveRoute(null)
       setIsPlaceSearchOpen(false)
+      setIsAddChoiceOpen(false)
+      setPendingNewPlace(null)
       setSelectedDayIndex(null)
       setPlaceSearchText("")
       setPlaceSearchResults([])
@@ -1019,12 +1036,87 @@ export default function Result({
       setActivePlaceId(insertedPlace?.id ?? newPlace.id)
     } catch (error) {
       console.error("일정 수정 오류:", error)
-      alert(`장소 추가 실패: ${error.message}`)
+      alert(`${choice === "add-only" ? "장소 추가 및 경로 갱신" : "추가 장소 이후 일정 재추천"} 실패: ${error.message}`)
     } finally {
       setIsRevisingItinerary(false)
     }
   }
 
+
+  const handleRegenerateDay = async (dayIndex) => {
+    if (isRevisingItinerary) return
+    const day = plan[dayIndex]
+    if (!day) return
+    setRegeneratingDayId(day.id)
+    setIsRevisingItinerary(true)
+    try {
+      const currentDays = plan.map((currentDay, dayIndex) => ({
+        day: Number(currentDay.id) || dayIndex + 1,
+        date: currentDay.date || getTravelDate(currentDay),
+        schedule: currentDay.places.map((place, placeIndex) => {
+          const latitude = Number(place.latitude ?? place.lat)
+          const longitude = Number(place.longitude ?? place.lng)
+          if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+            throw new Error(`${place.name || "일정 장소"}의 좌표가 없어 일정을 재생성할 수 없습니다.`)
+          }
+          const numericId = Number(place.id)
+          return {
+          location: { id: Number.isInteger(numericId) ? numericId : -((dayIndex + 1) * 1000 + placeIndex + 1), name: place.name, latitude, longitude, style: place.style || place.category || "관광" },
+          arrival_time: place.time || "09:00",
+          departure_time: place.endTime || null,
+          stay_duration_minutes: Math.round(Number(getStayMinutes(place) || 60)),
+          route_from_prev: place.route_from_prev || place.move || null,
+          travel_time_from_prev_minutes: Number(place.travel_time_from_prev_minutes || place.move?.duration_minutes) || 0,
+        }}),
+      }))
+      const startSource = travelData?.startPlaceLocation || travelData?.startLocation || travelData?.arrivalLocation || {}
+      const startLatitude = Number(startSource.latitude ?? startSource.lat)
+      const startLongitude = Number(startSource.longitude ?? startSource.lng)
+      if (!Number.isFinite(startLatitude) || !Number.isFinite(startLongitude)) throw new Error("여행 시작 위치의 좌표가 없어 일정을 재생성할 수 없습니다.")
+      const startLocation = {
+        id: Number.isInteger(Number(startSource.id)) ? Number(startSource.id) : -1,
+        name: startSource.name || travelData?.startPlace || travelData?.arrivalPlace || "여행 시작",
+        latitude: startLatitude,
+        longitude: startLongitude,
+        style: startSource.style || "기타",
+      }
+      const response = await reviseTravelPlan({
+        itineraryRequest: {
+          destination: travelData?.destination || "",
+          startDate: travelData?.startDate || travelData?.arrivalDate || "",
+          endDate: travelData?.endDate || travelData?.departureDate || "",
+          startTime: travelData?.startTime || travelData?.arrivalTime || "09:00",
+          endTime: travelData?.endTime || travelData?.departureTime || "21:00",
+          styles: Array.isArray(travelData?.styles) ? travelData.styles : [],
+          disliked: travelData?.disliked || "",
+          transport: travelData?.transport || "DRIVING",
+          people: Number(travelData?.people) || 1,
+          budget: Number(travelData?.budget) || 0,
+          startPlace: travelData?.startPlace || travelData?.arrivalPlace || "",
+          endPlace: travelData?.endPlace || travelData?.departurePlace || "",
+          startLocation,
+          locations: currentDays.flatMap((currentDay) => currentDay.schedule.map((item) => item.location)),
+        },
+        currentItinerary: {
+          days: currentDays,
+          total_locations: currentDays.reduce((total, item) => total + item.schedule.length, 0),
+          total_travel_time_minutes: currentDays.reduce((total, item) => total + item.schedule.reduce((sum, stop) => sum + stop.travel_time_from_prev_minutes, 0), 0),
+        },
+        regenerateFromDay: Number(day.id) || dayIndex + 1,
+        regenerateScope: "DAY",
+      })
+      const revisedDay = normalizeAIPlan(response).find((item) => Number(item.id) === Number(day.id))
+      if (!revisedDay) throw new Error("백엔드 응답에서 선택한 날짜의 일정을 찾지 못했습니다.")
+      setPlan((currentPlan) => currentPlan.map((item, index) => index === dayIndex ? revisedDay : item))
+      setActiveRoute(null)
+    } catch (error) {
+      console.error("날짜 일정 재생성 오류:", error)
+      alert(`DAY ${day.id} 일정 재생성 실패: ${error.message}`)
+    } finally {
+      setRegeneratingDayId(null)
+      setIsRevisingItinerary(false)
+    }
+  }
 
   // ----------------------------------
   // 드래그 종료
@@ -1322,7 +1414,7 @@ export default function Result({
       <p className="text-xs font-bold uppercase tracking-wide text-violet-700">{activeRoute.dayLabel} · 이동 경로</p>
       <p className="mt-1 truncate text-sm font-semibold text-gray-900">{activeRoute.fromPlace.name} <ArrowRight size={14} className="mx-1 inline" /> {activeRoute.toPlace.name}</p>
       <p className="mt-1 text-xs text-gray-600">
-        {routeMapStatus === "route" ? "백엔드 경로 좌표를 지도에 표시하고 있어요." : routeMapStatus === "approximate" ? "실제 도로 경로 좌표가 없어 출발·도착 위치를 점선으로 연결했어요." : routeMapStatus === "missing" ? "지도에 표시할 위치 좌표를 찾지 못했어요." : "지도에 경로를 표시하는 중이에요."}
+        {routeMapStatus === "route" ? "백엔드가 반환한 실제 도로 경로를 표시하고 있어요." : routeMapStatus === "approximate" ? "실제 경로 좌표가 없어 직선으로 표시하고 있어요." : routeMapStatus === "missing-route" ? "이 구간의 실제 경로 좌표가 백엔드 응답에 없어 경로선을 표시할 수 없어요." : routeMapStatus === "missing" ? "지도에 표시할 위치 좌표를 찾지 못했어요." : "지도에 경로를 표시하는 중이에요."}
       </p>
       {(() => {
         const summary = summarizeRouteLegs(getRouteLegs(activeRoute.toPlace))
@@ -1398,6 +1490,16 @@ export default function Result({
 
                     </div>
 
+
+                    <button
+                      type="button"
+                      onClick={() => handleRegenerateDay(dayIndex)}
+                      disabled={isRevisingItinerary}
+                      className="mb-4 inline-flex items-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-100 disabled:opacity-50"
+                    >
+                      <Sparkles size={16} />
+                      {regeneratingDayId === day.id ? "이 날짜 일정 재생성 중…" : "선택한 날짜만 일정 재생성"}
+                    </button>
 
                     {/* 장소 목록 */}
                     <SortableContext
@@ -1493,7 +1595,7 @@ export default function Result({
               if (isEditing) {
                 setIsEditing(false)
               } else {
-                setIsEditModeModalOpen(true)
+                setIsEditing(true)
               }
             }}
             className="flex-1 rounded-2xl border border-sky-200 bg-white px-5 py-4 font-semibold text-sky-600 hover:bg-sky-50"
@@ -1526,153 +1628,6 @@ export default function Result({
 
       </div>
 
-
-      {/* ================================== */}
-      {/* 수정 방식 선택 모달 */}
-      {/* ================================== */}
-      {isEditModeModalOpen && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 px-4 py-6"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setIsEditModeModalOpen(false)
-            }
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-mode-title"
-            className="w-full max-w-xl rounded-3xl bg-white p-6 shadow-2xl sm:p-8"
-          >
-            <div className="mb-6 flex items-start justify-between gap-3">
-              <div>
-                <h2 id="edit-mode-title" className="text-2xl font-bold text-gray-900">
-                  여행 계획 수정하기
-                </h2>
-                <p className="mt-2 text-sm text-gray-500">
-                  어떤 방식으로 여행 일정을 수정할까요?
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsEditModeModalOpen(false)}
-                className="rounded-full p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
-                aria-label="닫기"
-              >
-                <X size={21} />
-              </button>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEditModeModalOpen(false)
-                  setIsAiRecommendInfoOpen(true)
-                }}
-                className="group rounded-2xl border border-purple-200 bg-purple-50/60 p-5 text-left transition hover:border-purple-400 hover:bg-purple-50 hover:shadow-md"
-              >
-                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-purple-100 text-purple-600 group-hover:bg-purple-200">
-                  <Sparkles size={25} />
-                </div>
-                <h3 className="text-lg font-bold text-gray-900">AI에게 추천받기</h3>
-                <p className="mt-2 text-sm leading-6 text-gray-600">
-                  기존 여행 조건과 일정을 바탕으로 장소를 바꾸거나 새로운 일정을 추천받아요.
-                </p>
-                <div className="mt-4 space-y-1 text-xs text-gray-500">
-                  <p>· 기존 장소 대체 추천</p>
-                  <p>· 새로운 장소 추가 추천</p>
-                  <p>· 여행 동선 및 일정 개선</p>
-                </div>
-                <span className="mt-5 inline-flex items-center gap-1 text-sm font-semibold text-purple-700">
-                  AI 추천 선택하기 <span aria-hidden="true">→</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEditModeModalOpen(false)
-                  setIsEditing(true)
-                }}
-                className="group rounded-2xl border border-sky-200 bg-sky-50/60 p-5 text-left transition hover:border-sky-400 hover:bg-sky-50 hover:shadow-md"
-              >
-                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-sky-100 text-sky-600 group-hover:bg-sky-200">
-                  <Pencil size={24} />
-                </div>
-                <h3 className="text-lg font-bold text-gray-900">직접 수정하기</h3>
-                <p className="mt-2 text-sm leading-6 text-gray-600">
-                  원하는 장소와 시간을 직접 입력하고 여행 일정을 자유롭게 편집해요.
-                </p>
-                <div className="mt-4 space-y-1 text-xs text-gray-500">
-                  <p>· 장소 추가 및 삭제</p>
-                  <p>· 방문 시간 변경</p>
-                  <p>· 일정 순서 변경</p>
-                </div>
-                <span className="mt-5 inline-flex items-center gap-1 text-sm font-semibold text-sky-700">
-                  직접 수정 선택하기 <span aria-hidden="true">→</span>
-                </span>
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setIsEditModeModalOpen(false)}
-              className="mt-5 w-full rounded-xl border border-gray-200 px-4 py-3 text-sm font-semibold text-gray-600 hover:bg-gray-50"
-            >
-              취소
-            </button>
-          </section>
-        </div>
-      )}
-
-      {/* ================================== */}
-      {/* AI 추천 연동 대기 안내 모달 */}
-      {/* ================================== */}
-      {isAiRecommendInfoOpen && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 px-4 py-6"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setIsAiRecommendInfoOpen(false)
-            }
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="ai-recommend-title"
-            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
-          >
-            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-purple-100 text-purple-600">
-              <Sparkles size={28} />
-            </div>
-            <h2 id="ai-recommend-title" className="text-xl font-bold text-gray-900">
-              AI 일정 추천
-            </h2>
-            <p className="mt-3 text-sm leading-6 text-gray-600">
-              AI 추천 기능은 알고리즘과 백엔드 연동이 완료된 후 사용할 수 있어요.
-              연동이 완료되면 현재 여행 조건과 선택한 일정을 바탕으로 추천 장소를 보여드릴게요.
-            </p>
-            <div className="mt-5 rounded-2xl bg-purple-50 p-4 text-sm text-purple-800">
-              <p className="font-semibold">연동 후 제공할 기능</p>
-              <ul className="mt-2 list-disc space-y-1 pl-5 text-purple-700">
-                <li>선택한 장소를 다른 장소로 대체 추천</li>
-                <li>현재 일정에 어울리는 장소 추가 추천</li>
-                <li>이동 동선을 고려한 일정 개선</li>
-              </ul>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsAiRecommendInfoOpen(false)}
-              className="mt-6 w-full rounded-xl bg-purple-600 px-4 py-3 font-semibold text-white transition hover:bg-purple-700"
-            >
-              확인
-            </button>
-          </section>
-        </div>
-      )}
 
       {/* ================================== */}
       {/* 장소 검색 및 일정 추가 모달 */}
@@ -1814,6 +1769,27 @@ export default function Result({
                 {isRevisingItinerary ? "일정을 다시 조정하고 있어요…" : "일정에 추가"}
               </button>
             </div>
+          </section>
+        </div>
+      )}
+
+      {isAddChoiceOpen && pendingNewPlace && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/50 px-4 py-6" onClick={(e) => { if (e.target === e.currentTarget && !isRevisingItinerary) { setIsAddChoiceOpen(false); setIsPlaceSearchOpen(true) } }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="add-choice-title" className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
+            <h2 id="add-choice-title" className="text-xl font-bold text-gray-900">{pendingNewPlace.name} 추가 방식</h2>
+            <p className="mt-2 text-sm leading-6 text-gray-600">방문 시간 {pendingNewPlace.time}에 장소를 추가합니다. 이후 일정을 그대로 둘지 다시 추천받을지 선택하세요.</p>
+            <div className="mt-5 grid gap-3">
+              <button type="button" disabled={isRevisingItinerary} onClick={() => handleAddPlaceChoice("add-only")} className="rounded-2xl border border-sky-200 p-4 text-left hover:bg-sky-50">
+                <span className="block font-bold text-gray-900">장소만 추가하기</span>
+                <span className="mt-1 block text-sm text-gray-600">기존 방문 장소와 시간을 고정하고, 새 장소를 넣어 이동 경로와 거리를 다시 계산합니다.</span>
+              </button>
+              <button type="button" disabled={isRevisingItinerary} onClick={() => handleAddPlaceChoice("replan-after")} className="rounded-2xl border border-violet-200 p-4 text-left hover:bg-violet-50 disabled:opacity-50">
+                <span className="block font-bold text-gray-900">추가 장소 이후 일정 다시 추천</span>
+                <span className="mt-1 block text-sm text-gray-600">이 장소 방문을 고정하고 이후 일정을 백엔드에 다시 요청합니다.</span>
+              </button>
+            </div>
+            {isRevisingItinerary && <p className="mt-4 text-sm font-medium text-violet-700">일정과 이동 정보를 갱신하고 있어요…</p>}
+            <button type="button" disabled={isRevisingItinerary} onClick={() => { setIsAddChoiceOpen(false); setIsPlaceSearchOpen(true) }} className="mt-4 w-full rounded-xl border border-gray-200 px-4 py-3 text-sm font-semibold text-gray-600 hover:bg-gray-50">이전</button>
           </section>
         </div>
       )}

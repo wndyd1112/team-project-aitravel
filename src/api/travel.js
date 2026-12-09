@@ -6,8 +6,10 @@ async function fetchTravelApi(url, options) {
     return await fetch(url, options)
   } catch (error) {
     if (error instanceof TypeError) {
+      const path = new URL(url).pathname
       throw new Error(
-        "백엔드 서버에 연결하지 못했습니다. 인터넷 연결과 Render 서버 상태를 확인한 뒤 다시 시도해주세요."
+        `백엔드 ${path} 요청을 브라우저가 완료하지 못했습니다. 서버 연결, CORS 허용 도메인, OPTIONS 요청 처리 상태를 확인해주세요.`,
+        { cause: error }
       )
     }
     throw error

@@ -66,29 +66,22 @@ const findRouteGeometry = (value) => {
     }
     const direct = toLatLngPair(item)
     if (direct) return null
-    for (const [key, child] of Object.entries(item)) {
-      if (/path|coordinate|geometry|point|polyline|vertex|route/i.test(key)) {
-        const found = walk(child, depth + 1)
-        if (found) return found
-      }
+    const entries = Object.entries(item)
+    // Naver Directions wraps its path as route -> traoptimal -> [ { path } ].
+    // Search explicit geometry fields first, then walk wrappers such as
+    // "route", "traoptimal", "segments", or "steps" to find nested geometry.
+    const preferred = entries.filter(([key]) => /path|coordinate|geometry|polyline|vertex/i.test(key))
+    const wrappers = entries.filter(([key]) =>
+      !/path|coordinate|geometry|polyline|vertex|bbox|bounds|summary|location/i.test(key)
+    )
+    for (const [, child] of [...preferred, ...wrappers]) {
+      const found = walk(child, depth + 1)
+      if (found) return found
     }
     return null
   }
   const geometry = walk(value)
-  if (geometry?.length >= 2) return geometry
-
-  // Some routing responses provide step endpoints instead of a route geometry.
-  const legs = []
-  const collectLegs = (item, depth = 0) => {
-    if (!item || typeof item !== "object" || depth > 7) return
-    if (Array.isArray(item)) return item.forEach((child) => collectLegs(child, depth + 1))
-    const start = toLatLngPair({ latitude: item.start_latitude ?? item.startLatitude, longitude: item.start_longitude ?? item.startLongitude })
-    const end = toLatLngPair({ latitude: item.end_latitude ?? item.endLatitude, longitude: item.end_longitude ?? item.endLongitude })
-    if (start && end) legs.push(start, end)
-    Object.values(item).forEach((child) => collectLegs(child, depth + 1))
-  }
-  collectLegs(value)
-  return legs.length >= 2 ? legs : null
+  return geometry?.length >= 2 ? geometry : null
 }
 
 const getPlaceSearchQuery = (place) => {
@@ -464,8 +457,12 @@ export default function NaverMap({
       resolveCoordinate(selectedRoute.toPlace),
     ]).then(([start, end]) => {
       if (cancelled) return
-      if (start && end) draw([start, end], false)
-      else onRouteStatusRef.current?.("missing")
+      // Endpoint-only data cannot describe the roads actually taken. Avoid
+      // drawing a misleading straight line when the backend omitted its path.
+      if (start && end) {
+        boundsFor([new maps.LatLng(start[0], start[1]), new maps.LatLng(end[0], end[1])])
+        onRouteStatusRef.current?.("missing-route")
+      } else onRouteStatusRef.current?.("missing")
     })
     return () => { cancelled = true }
   }, [selectedRoute, plan, selectedDayId, categoryFilter])
