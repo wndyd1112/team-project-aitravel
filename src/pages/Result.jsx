@@ -598,11 +598,18 @@ export default function Result({
   onBack,
   onSave,
 }) {
-  const [plan, setPlan] = useState(() => (
-    Array.isArray(initialPlan) && initialPlan.length > 0
-      ? initialPlan
-      : normalizeAIPlan(travelData?.result)
-  ))
+  const [plan, setPlan] = useState(() => {
+    if (Array.isArray(initialPlan) && initialPlan.length > 0) {
+      return initialPlan.map((day) => ({
+        ...day,
+        places: (day.places || []).map((place) => ({
+          ...place,
+          category: normalizeCategory(place.style || place.location?.style || place.category || ""),
+        })),
+      }))
+    }
+    return normalizeAIPlan(travelData?.result)
+  })
   const [selectedDayId, setSelectedDayId] = useState("all")
   const [selectedCategory, setSelectedCategory] = useState("all")
   const [activePlaceId, setActivePlaceId] = useState(null)
