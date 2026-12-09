@@ -95,9 +95,35 @@ const formatDuration = (minutes) => {
   const value = Number(minutes)
   if (!Number.isFinite(value) || value < 0) return ""
   if (value < 1) return "1분 미만"
-  const hours = Math.floor(value / 60)
-  const remainder = Math.round(value % 60)
+  const roundedMinutes = Math.round(value)
+  const hours = Math.floor(roundedMinutes / 60)
+  const remainder = roundedMinutes % 60
   return hours ? `${hours}시간${remainder ? ` ${remainder}분` : ""}` : `${remainder}분`
+}
+
+const getStayMinutes = (place) => {
+  const supplied = Number(place.visitDurationMinutes ?? place.visit_duration_minutes ?? place.visitDuration ?? place.visit_duration ?? place.stayMinutes ?? place.stay_minutes)
+  if (Number.isFinite(supplied) && supplied > 0) return supplied
+  if (!place.time || !place.endTime) return null
+  const toMinutes = (value) => {
+    const [hours, minutes] = value.split(":").map(Number)
+    return Number.isFinite(hours) && Number.isFinite(minutes) ? hours * 60 + minutes : null
+  }
+  const start = toMinutes(place.time)
+  const end = toMinutes(place.endTime)
+  return start !== null && end !== null && end > start ? end - start : null
+}
+
+const summarizeRouteLegs = (legs) => {
+  const totalMinutes = legs.reduce((sum, leg) => sum + (Number(leg.duration_minutes ?? leg.durationMinutes) || 0), 0)
+  const totalMeters = legs.reduce((sum, leg) => sum + (Number(leg.distance_meters ?? leg.distanceMeters) || 0), 0)
+  const mode = legs.find((leg) => leg.transport_mode || leg.transportMode)?.transport_mode || legs.find((leg) => leg.transportMode)?.transportMode
+  const modeLabel = ({ DRIVING: "자동차", WALKING: "도보", TRANSIT: "대중교통", BICYCLING: "자전거" })[String(mode || "").toUpperCase()] || mode || ""
+  return {
+    modeLabel,
+    durationLabel: totalMinutes > 0 ? `약 ${formatDuration(totalMinutes)}` : "",
+    distanceLabel: totalMeters > 0 ? (totalMeters >= 1000 ? `${(totalMeters / 1000).toFixed(1)}km` : `${Math.round(totalMeters)}m`) : "",
+  }
 }
 
 const normalizeCategory = (category = "") => {
@@ -482,10 +508,12 @@ function SortablePlace({
 
             </div>
           ) : (
-            <div className="flex items-center gap-1 text-sm font-semibold text-gray-700">
-              <Clock3 size={16} />
-              <span>{place.time ? `${formatTime(place.time)}${place.endTime ? ` – ${formatTime(place.endTime)}` : ""}` : "시간 미정"}</span>
-              {place.visitDurationMinutes && <span className="text-xs font-normal text-gray-400">· 체류 {formatDuration(place.visitDurationMinutes)}</span>}
+            <div className="flex items-start gap-1.5 text-sm font-semibold text-gray-700">
+              <Clock3 size={16} className="mt-0.5 shrink-0" />
+              <div className="leading-5">
+                <div>{place.time ? formatTime(place.time) : "시간 미정"}</div>
+                {getStayMinutes(place) && <div className="text-xs font-medium text-gray-400">체류 {formatDuration(getStayMinutes(place))}</div>}
+              </div>
             </div>
           )}
         </div>
@@ -1370,15 +1398,30 @@ export default function Result({
               <button type="button" onClick={() => setActiveDayFlow(null)} className="rounded-full p-2 text-gray-400 hover:bg-gray-100" aria-label="하루 동선 닫기"><X size={20} /></button>
             </div>
 
-            <div className="space-y-2">
-              {activeDayFlow.day.places.map((place, index) => (
-                <div key={place.id} className="flex items-center gap-3 rounded-2xl border border-gray-100 bg-white px-4 py-3">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">{index + 1}</span>
-                  <PlaceIcon category={place.category} name={place.name} size={17} className="shrink-0 text-sky-600" />
-                  <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-gray-900">{place.name}</p><p className="mt-0.5 text-xs text-gray-500">{place.time || "시간 미정"}</p></div>
-                  {place.visited && <CheckCircle2 size={17} className="shrink-0 text-emerald-600" />}
-                </div>
-              ))}
+            <div className="space-y-0">
+              {activeDayFlow.day.places.map((place, index) => {
+                const nextPlace = activeDayFlow.day.places[index + 1]
+                const routeSummary = nextPlace ? summarizeRouteLegs(getRouteLegs(nextPlace)) : null
+                return <Fragment key={place.id}>
+                  <div className="flex items-center gap-3 rounded-2xl border border-gray-100 bg-white px-4 py-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">{index + 1}</span>
+                    <PlaceIcon category={place.category} name={place.name} size={17} className="shrink-0 text-sky-600" />
+                    <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-gray-900">{place.name}</p><p className="mt-0.5 text-xs text-gray-500">{place.time ? formatTime(place.time) : "시간 미정"}{getStayMinutes(place) ? ` · 체류 ${formatDuration(getStayMinutes(place))}` : ""}</p></div>
+                    {place.visited && <CheckCircle2 size={17} className="shrink-0 text-emerald-600" />}
+                  </div>
+                  {nextPlace && <div className="flex min-h-12 items-stretch gap-3 py-1.5">
+                    <span className="ml-[15px] border-l-2 border-dashed border-violet-200" />
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1 text-xs text-gray-500">
+                      {routeSummary.durationLabel || routeSummary.distanceLabel || routeSummary.modeLabel ? <>
+                        <span className="font-semibold text-violet-700">이동</span>
+                        {routeSummary.modeLabel && <span>{routeSummary.modeLabel}</span>}
+                        {routeSummary.durationLabel && <span>{routeSummary.durationLabel}</span>}
+                        {routeSummary.distanceLabel && <span>· {routeSummary.distanceLabel}</span>}
+                      </> : <span>이동 정보 없음</span>}
+                    </div>
+                  </div>}
+                </Fragment>
+              })}
             </div>
             <button type="button" onClick={() => setActiveDayFlow(null)} className="mt-5 w-full rounded-xl bg-slate-900 px-4 py-3 font-semibold text-white hover:bg-slate-800">닫기</button>
           </section>
@@ -1413,16 +1456,13 @@ export default function Result({
                 return <p className="rounded-2xl bg-amber-50 p-4 text-sm leading-6 text-amber-800">이 장소에 연결된 경로 단계가 없어요. 백엔드 응답의 경로 배열을 확인해주세요.</p>
               }
 
-              const totalMinutes = legs.reduce((sum, leg) => sum + (Number(leg.duration_minutes ?? leg.durationMinutes) || 0), 0)
-              const totalMeters = legs.reduce((sum, leg) => sum + (Number(leg.distance_meters ?? leg.distanceMeters) || 0), 0)
-              const mode = legs.find((leg) => leg.transport_mode || leg.transportMode)?.transport_mode || legs.find((leg) => leg.transportMode)?.transportMode
-              const modeLabel = ({ DRIVING: "자동차", WALKING: "도보", TRANSIT: "대중교통", BICYCLING: "자전거" })[String(mode || "").toUpperCase()] || mode
+              const routeSummary = summarizeRouteLegs(legs)
 
               return <>
                 <div className="mb-3 flex flex-wrap gap-2">
-                  {modeLabel && <span className="rounded-full bg-sky-50 px-3 py-1.5 text-sm font-semibold text-sky-700">{modeLabel}</span>}
-                  {totalMinutes > 0 && <span className="rounded-full bg-violet-50 px-3 py-1.5 text-sm font-semibold text-violet-700">약 {formatDuration(totalMinutes)}</span>}
-                  {totalMeters > 0 && <span className="rounded-full bg-gray-100 px-3 py-1.5 text-sm font-semibold text-gray-700">{totalMeters >= 1000 ? `${(totalMeters / 1000).toFixed(1)}km` : `${Math.round(totalMeters)}m`}</span>}
+                  {routeSummary.modeLabel && <span className="rounded-full bg-sky-50 px-3 py-1.5 text-sm font-semibold text-sky-700">{routeSummary.modeLabel}</span>}
+                  {routeSummary.durationLabel && <span className="rounded-full bg-violet-50 px-3 py-1.5 text-sm font-semibold text-violet-700">{routeSummary.durationLabel}</span>}
+                  {routeSummary.distanceLabel && <span className="rounded-full bg-gray-100 px-3 py-1.5 text-sm font-semibold text-gray-700">{routeSummary.distanceLabel}</span>}
                 </div>
                 <ol className="space-y-2 rounded-2xl bg-gray-50 p-4">
                   {legs.map((leg, index) => <li key={`${leg.instruction || "route-step"}-${index}`} className="flex gap-3 text-sm leading-6 text-gray-700">
