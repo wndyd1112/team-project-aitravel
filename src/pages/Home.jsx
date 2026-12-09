@@ -654,7 +654,7 @@ export default function Home({ onCreatePlan }) {
     }
 
     if (!arrivalPlace) {
-      alert("여행 시작 장소를 추천 목록에서 선택하거나 직접 입력해주세요.")
+      alert("여행 시작 장소 이름이나 주소를 입력해주세요.")
       return
     }
 
@@ -664,7 +664,7 @@ export default function Home({ onCreatePlan }) {
     }
 
     if (!departurePlace) {
-      alert("여행 종료 장소를 추천 목록에서 선택하거나 직접 입력해주세요.")
+      alert("여행 종료 장소 이름이나 주소를 입력해주세요.")
       return
     }
 
@@ -1198,7 +1198,7 @@ export default function Home({ onCreatePlan }) {
                       onChange={(e) => { setArrivalPlace(e.target.value); setArrivalLocation(null) }}
                       placeholder={
                         arrivalSido && arrivalSigungu
-                          ? "추천 장소를 선택하거나 직접 입력하세요"
+                          ? "장소명 또는 주소를 입력하세요"
                           : "먼저 여행 지역을 선택해주세요"
                       }
                       disabled={!arrivalSido || !arrivalSigungu}
@@ -1216,8 +1216,8 @@ export default function Home({ onCreatePlan }) {
                     )}
                     <p className="mt-2 text-xs text-gray-400">
                       {arrivalSido && arrivalSigungu
-                        ? "추천 검색 결과를 선택하거나 장소명·주소를 직접 입력해도 돼요. 직접 입력한 위치도 지도에서 검색해요."
-                        : "여행 지역을 선택하면 해당 지역의 교통 거점을 추천해요."}
+                        ? "여행 시작 장소의 이름이나 주소를 입력해주세요."
+                        : "먼저 여행 지역을 선택해주세요."}
                     </p>
 
                   </div>
@@ -1479,7 +1479,7 @@ export default function Home({ onCreatePlan }) {
                       onChange={(e) => { setDeparturePlace(e.target.value); setDepartureLocation(null) }}
                       placeholder={
                         arrivalSido && arrivalSigungu
-                          ? "추천 장소를 선택하거나 직접 입력하세요"
+                          ? "장소명 또는 주소를 입력하세요"
                           : "먼저 여행 지역을 선택해주세요"
                       }
                       disabled={!arrivalSido || !arrivalSigungu}
@@ -1496,7 +1496,7 @@ export default function Home({ onCreatePlan }) {
                       </div>
                     )}
                     <p className="mt-2 text-xs text-gray-400">
-                      추천 검색 결과를 선택하거나 장소명·주소를 직접 입력해도 돼요. 직접 입력한 위치도 지도에서 검색해요.
+                      여행 종료 장소의 이름이나 주소를 입력해주세요.
                     </p>
 
                   </div>
