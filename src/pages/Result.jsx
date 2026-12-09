@@ -1067,6 +1067,8 @@ export default function Result({
           arrival_time: place.time || "09:00",
           departure_time: place.endTime || null,
           stay_duration_minutes: Math.round(Number(getStayMinutes(place) || 60)),
+          wait_time_minutes: Math.round(Number(place.wait_time_minutes ?? place.waitTimeMinutes) || 0),
+          estimated_rating: Number(place.estimated_rating ?? place.estimatedRating) || 0,
           route_from_prev: place.route_from_prev || place.move || null,
           travel_time_from_prev_minutes: Number(place.travel_time_from_prev_minutes || place.move?.duration_minutes) || 0,
         }}),
