@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 import math
 import re
 from typing import Dict, List, Optional, Tuple
@@ -24,6 +24,18 @@ router = APIRouter(prefix="/api/v1", tags=["Itinerary"])
 SUPPORTED_TRANSPORTS = {"TRANSIT", "DRIVING", "WALK"}
 ROUTE_SHORTLIST_SIZE = 8
 TRAVEL_TIME_SCORE_WEIGHT = 0.75
+MEAL_WINDOWS = ((time(11, 30), time(14, 0)), (time(17, 30), time(20, 0)))
+RESTAURANT_STYLES = {"RESTAURANT", "맛집", "식당", "음식점"}
+CAFE_STYLES = {"CAFE", "CAFÉ", "카페"}
+MAX_CAFES_PER_DAY = 1
+
+
+def _is_restaurant(location: Location) -> bool:
+    return location.style.strip().upper() in RESTAURANT_STYLES
+
+
+def _is_cafe(location: Location) -> bool:
+    return location.style.strip().upper() in CAFE_STYLES
 
 
 def _same_place(left: Location, right: Location) -> bool:
@@ -98,23 +110,51 @@ async def optimize_itinerary(request: ItineraryRequest):
     schedule_days: List[DaySchedule] = []
     total_travel_time_min = 0
 
-    for day_offset in range((last_date - first_date).days + 1):
+    total_days = (last_date - first_date).days + 1
+    for day_offset in range(total_days):
         current_date = first_date + timedelta(days=day_offset)
         current_time = datetime.combine(current_date, daily_start)
         day_end = datetime.combine(current_date, daily_end)
         current_location = request.startLocation
         schedule_items: List[ScheduleItem] = []
 
+        days_left = total_days - day_offset
+        restaurant_count = sum(_is_restaurant(loc) for loc in pending)
+        other_target = math.ceil((len(pending) - restaurant_count) / days_left)
+        meal_target = min(len(MEAL_WINDOWS), math.ceil(restaurant_count / days_left))
+        meal_windows = [
+            (datetime.combine(current_date, start), datetime.combine(current_date, end))
+            for start, end in MEAL_WINDOWS
+            if daily_start < end and daily_end > start
+        ]
+        meal_slots_used = set()
+        other_count = cafe_count = 0
+
         while pending:
-            ranked = optimizer.filter_and_rank_by_csp(
-                origin=current_location,
-                locations=pending,
-            )
+            available_meals = [
+                (index, start, end)
+                for index, (start, end) in enumerate(meal_windows)
+                if index not in meal_slots_used and current_time < end
+            ] if len(meal_slots_used) < meal_target else []
+            restaurants = [loc for loc in pending if _is_restaurant(loc)] if available_meals else []
+            others = [
+                loc for loc in pending
+                if not _is_restaurant(loc) and (not _is_cafe(loc) or cafe_count < MAX_CAFES_PER_DAY)
+            ] if other_count < other_target else []
+            next_meal_start = available_meals[0][1] if restaurants else None
+            meal_due = next_meal_start is not None and current_time >= next_meal_start
+            candidate_groups = [restaurants, others] if meal_due else [others]
             chosen = None
 
-            # Ask the routing provider only about a small shortlist from this anchor.
-            for offset in range(0, len(ranked), ROUTE_SHORTLIST_SIZE):
-                batch = ranked[offset : offset + ROUTE_SHORTLIST_SIZE]
+            # Keep meal candidates ahead of other visits once a meal window opens.
+            batches = []
+            for candidates in candidate_groups:
+                ranked = optimizer.filter_and_rank_by_csp(origin=current_location, locations=candidates)
+                batches.extend(
+                    ranked[offset : offset + ROUTE_SHORTLIST_SIZE]
+                    for offset in range(0, len(ranked), ROUTE_SHORTLIST_SIZE)
+                )
+            for batch in batches:
                 cache_prefix = (request.transport.upper(), str(current_location.id))
                 missing = [
                     location
@@ -145,13 +185,24 @@ async def optimize_itinerary(request: ItineraryRequest):
                     route = route_cache[(*cache_prefix, str(location.id))]
                     travel_time = route.duration_minutes
                     arrival_time = current_time + timedelta(minutes=travel_time)
+                    meal_slot = None
+                    if _is_restaurant(location):
+                        meal_slot = next(
+                            (index for index, start, end in available_meals if start <= arrival_time < end),
+                            None,
+                        )
+                        if meal_slot is None:
+                            continue
                     rank = location.rank if location.rank is not None else 999
                     wait_time = optimizer.calculate_wait_time(rank, arrival_time.hour)
                     stay_duration = optimizer.get_stay_duration(location.style)
                     departure_time = arrival_time + timedelta(
                         minutes=wait_time + stay_duration
                     )
-                    if departure_time <= day_end:
+                    if (
+                        departure_time <= day_end
+                        and (next_meal_start is None or meal_due or departure_time <= next_meal_start)
+                    ):
                         straight_distance = optimizer._haversine_distance(
                             current_location,
                             location,
@@ -171,14 +222,21 @@ async def optimize_itinerary(request: ItineraryRequest):
                             wait_time,
                             stay_duration,
                             departure_time,
+                            meal_slot,
                         ))
 
                 if feasible:
                     chosen = max(feasible, key=lambda option: (option[0], option[1]))
                     break
 
-            # No remaining candidate fits today; retain them for the next day.
             if chosen is None:
+                if next_meal_start is not None and not meal_due:
+                    current_time = next_meal_start
+                    continue
+                if meal_due:
+                    meal_end = available_meals[0][2]
+                    current_time = meal_end
+                    continue
                 break
 
             (
@@ -190,7 +248,13 @@ async def optimize_itinerary(request: ItineraryRequest):
                 wait_time,
                 stay_duration,
                 departure_time,
+                meal_slot,
             ) = chosen
+            if meal_slot is not None:
+                meal_slots_used.add(meal_slot)
+            else:
+                other_count += 1
+                cafe_count += int(_is_cafe(location))
             rank = location.rank if location.rank is not None else 999
             schedule_items.append(
                 ScheduleItem(
@@ -441,8 +505,11 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
         if any(_same_place(fixed.location, kept) for kept in retained_locations) and not fixed.allow_repeat:
             raise HTTPException(status_code=409, detail='This fixed place already appears in a preserved day. Set allowRepeat=true only for an intentional repeat.')
 
+    scoped_candidates = [candidate for fixed in fixed_visits for candidate in fixed.nearby_candidates]
     pending_map = {}
     for loc in base.locations:
+        if any(_same_place(loc, candidate) for candidate in scoped_candidates):
+            continue
         if loc.id in request.excluded_location_ids or loc.id == base.startLocation.id:
             continue
         if any(_same_place(loc, kept) for kept in retained_locations):
@@ -453,6 +520,9 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
             continue
         pending_map[loc.id] = loc
     pending = list(pending_map.values())
+    unavailable_locations = [base.startLocation, *retained_locations]
+    unavailable_locations.extend(fixed.location for fixed in fixed_visits)
+    excluded_ids = set(request.excluded_location_ids)
     try:
         days_to_rebuild = ([request.regenerate_from_day] if request.regenerate_scope.upper() == 'DAY' else range(request.regenerate_from_day, len(result_days) + 1))
         for day_num in days_to_rebuild:
@@ -460,6 +530,7 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
             day_schedule = result_days[day_num - 1]
             items = list(day_schedule.schedule)
             pins = fixed_by_day.get(day_num, [])
+            nearby_ids = set()
             fixed_at_boundary = (
                 day_num == request.regenerate_from_day
                 and bool(pins)
@@ -512,11 +583,26 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
                 ))
                 pending = [loc for loc in pending if loc.id != fixed.location.id]
                 current_location, current_time = fixed.location, departure
+                unavailable_before_visit = [
+                    *unavailable_locations, *(item.location for item in items)
+                ]
+                for candidate in fixed.nearby_candidates:
+                    if candidate.id in excluded_ids:
+                        continue
+                    if any(
+                        _same_place(candidate, other)
+                        for other in (*unavailable_before_visit, *pending)
+                    ):
+                        continue
+                    pending.append(candidate)
+                    nearby_ids.add(candidate.id)
             segment, _loc, _time, pending = await _fill_revision_window(
                 optimizer=optimizer, current_location=current_location, current_time=current_time,
                 window_end=end_dt, pending=pending, transport=transport, route_cache=route_cache,
             )
             items.extend(segment)
+            unavailable_locations.extend(item.location for item in items)
+            pending = [loc for loc in pending if loc.id not in nearby_ids]
             items.sort(key=lambda item: item.arrival_time)
             result_days[day_num - 1] = DaySchedule(day=day_num, date=date.isoformat(), schedule=items)
     except HTTPException:

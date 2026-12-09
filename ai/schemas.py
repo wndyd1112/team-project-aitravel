@@ -1,4 +1,4 @@
-﻿from typing import List, Optional
+from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -113,6 +113,11 @@ class FixedVisit(BaseModel):
     arrival_time: str = Field(description="HH:MM")
     departure_time: Optional[str] = Field(default=None, description="HH:MM; omitted to use the estimated visit duration")
     allow_repeat: bool = Field(default=False, alias="allowRepeat", description="사용자가 같은 장소의 반복 방문을 명시적으로 원하는 경우 true")
+    nearby_candidates: List[Location] = Field(
+        default_factory=list,
+        alias="nearbyCandidates",
+        description="이 고정 방문이 끝난 뒤 같은 날에만 사용할 주변 후보",
+    )
 
 
 class ItineraryRevisionRequest(BaseModel):
