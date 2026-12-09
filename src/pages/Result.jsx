@@ -989,12 +989,14 @@ export default function Result({
         locations: [...currentLocations, revisionLocation],
       }
       const keepExistingVisits = choice === "add-only"
-        ? currentScheduleDays.flatMap((day) => day.schedule.map((item) => ({
+        ? currentScheduleDays
+          .filter((day) => day.day === (Number(selectedDay.id) || selectedDayIndex + 1))
+          .flatMap((day) => day.schedule.map((item) => ({
           day: day.day,
           location: item.location,
           arrival_time: item.arrival_time,
           departure_time: item.departure_time,
-        })))
+          })))
         : []
       const revisionRequest = {
         itineraryRequest: travelRequest,
