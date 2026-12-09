@@ -1020,7 +1020,7 @@ export default function Result({
       const response = await reviseTravelPlan(revisionRequest)
       const revisedDays = normalizeAIPlan(response)
       const revisedDay = revisedDays.find((day) => Number(day.id) === (Number(selectedDay.id) || selectedDayIndex + 1))
-      if (!revisedDay) throw new Error("백엔드 응답에서 수정된 날짜의 일정을 찾지 못했습니다.")
+      if (!revisedDay) throw new Error("수정된 날짜 일정을 확인하지 못했습니다.")
 
       setPlan((currentPlan) => currentPlan.map((day, index) => (
         index === selectedDayIndex ? revisedDay : day
@@ -1110,7 +1110,7 @@ export default function Result({
         regenerateScope: "DAY",
       })
       const revisedDay = normalizeAIPlan(response).find((item) => Number(item.id) === Number(day.id))
-      if (!revisedDay) throw new Error("백엔드 응답에서 선택한 날짜의 일정을 찾지 못했습니다.")
+      if (!revisedDay) throw new Error("선택한 날짜 일정을 확인하지 못했습니다.")
       setPlan((currentPlan) => currentPlan.map((item, index) => index === dayIndex ? revisedDay : item))
       setActiveRoute(null)
     } catch (error) {
@@ -1351,21 +1351,6 @@ export default function Result({
         {/* 여행 일정 */}
         {/* -------------------------------- */}
 
-        {plan.length === 0 && (
-          <section className="mb-8 rounded-3xl border border-amber-200 bg-amber-50 p-6 text-amber-950" role="status">
-            <h2 className="text-lg font-bold">AI 일정 결과를 표시할 수 없어요</h2>
-            <p className="mt-2 text-sm leading-6">
-              예시 일정은 표시하지 않습니다. 백엔드 응답에 일정 데이터가 있는지, 응답 구조가 화면에서 읽을 수 있는 형식인지 확인해주세요.
-            </p>
-            <details className="mt-4 rounded-2xl bg-white/80 p-4">
-              <summary className="cursor-pointer text-sm font-semibold">백엔드 응답 확인</summary>
-              <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-all text-xs leading-5 text-gray-700">
-                {JSON.stringify(travelData?.result ?? null, null, 2)}
-              </pre>
-            </details>
-          </section>
-        )}
-
         {/* 여행지 지도 */}
 <div id="travel-map-section" className="mb-8 rounded-3xl bg-white p-6 shadow-sm">
 <div className="mb-4 flex flex-wrap gap-2" aria-label="지도에 표시할 날짜 선택">
@@ -1418,7 +1403,7 @@ export default function Result({
       <p className="text-xs font-bold uppercase tracking-wide text-violet-700">{activeRoute.dayLabel} · 이동 경로</p>
       <p className="mt-1 truncate text-sm font-semibold text-gray-900">{activeRoute.fromPlace.name} <ArrowRight size={14} className="mx-1 inline" /> {activeRoute.toPlace.name}</p>
       <p className="mt-1 text-xs text-gray-600">
-        {routeMapStatus === "route" ? "백엔드가 반환한 실제 도로 경로를 표시하고 있어요." : routeMapStatus === "approximate" ? "실제 경로 좌표가 없어 직선으로 표시하고 있어요." : routeMapStatus === "missing-route" ? "이 구간의 실제 경로 좌표가 백엔드 응답에 없어 경로선을 표시할 수 없어요." : routeMapStatus === "missing" ? "지도에 표시할 위치 좌표를 찾지 못했어요." : "지도에 경로를 표시하는 중이에요."}
+        {routeMapStatus === "route" ? "실제 도로 경로를 표시하고 있어요." : routeMapStatus === "approximate" ? "출발지와 도착지를 연결해 표시하고 있어요." : routeMapStatus === "missing-route" ? "이 구간의 경로를 표시할 수 없어요." : routeMapStatus === "missing" ? "위치를 확인할 수 없어 경로를 표시할 수 없어요." : "지도에 경로를 표시하는 중이에요."}
       </p>
       {(() => {
         const summary = summarizeRouteLegs(getRouteLegs(activeRoute.toPlace))
@@ -1789,7 +1774,7 @@ export default function Result({
               </button>
               <button type="button" disabled={isRevisingItinerary} onClick={() => handleAddPlaceChoice("replan-after")} className="rounded-2xl border border-violet-200 p-4 text-left hover:bg-violet-50 disabled:opacity-50">
                 <span className="block font-bold text-gray-900">추가 장소 이후 일정 다시 추천</span>
-                <span className="mt-1 block text-sm text-gray-600">이 장소 방문을 고정하고 이후 일정을 백엔드에 다시 요청합니다.</span>
+                <span className="mt-1 block text-sm text-gray-600">이 장소 방문을 고정하고 이후 일정을 다시 추천합니다.</span>
               </button>
             </div>
             {isRevisingItinerary && <p className="mt-4 text-sm font-medium text-violet-700">일정과 이동 정보를 갱신하고 있어요…</p>}
