@@ -53,6 +53,53 @@ const getArrayFrom = (value, keys) => {
 
 const getDayPlaces = (day) => getArrayFrom(day, ["places", "locations", "activities", "stops", "schedule", "items"])
 
+const getDayNumber = (value, fallback) => {
+  if (Number.isFinite(Number(value)) && Number(value) > 0) return Number(value)
+  if (typeof value === "string") {
+    const dayMatch = value.match(/\bday\s*(\d+)\b/i) || value.match(/(\d+)\s*일차/)
+    if (dayMatch) return Number(dayMatch[1])
+  }
+  return fallback
+}
+
+const getRouteLegs = (place) => {
+  const isRouteLeg = (item) => item && typeof item === "object" && (
+    item.transport_mode || item.transportMode || item.duration_minutes != null ||
+    item.durationMinutes != null || item.instruction
+  )
+  const seen = new Set()
+  const findLegs = (value, depth = 0) => {
+    if (!value || typeof value !== "object" || depth > 5 || seen.has(value)) return []
+    seen.add(value)
+    if (Array.isArray(value)) {
+      if (value.length && value.some(isRouteLeg)) return value.filter(isRouteLeg)
+      for (const item of value) {
+        const nestedLegs = findLegs(item, depth + 1)
+        if (nestedLegs.length) return nestedLegs
+      }
+      return []
+    }
+    if (isRouteLeg(value)) return [value]
+    for (const [key, item] of Object.entries(value)) {
+      if (/route|move|direction|leg|segment|step|transit/i.test(key)) {
+        const nestedLegs = findLegs(item, depth + 1)
+        if (nestedLegs.length) return nestedLegs
+      }
+    }
+    return []
+  }
+  return findLegs(place)
+}
+
+const formatDuration = (minutes) => {
+  const value = Number(minutes)
+  if (!Number.isFinite(value) || value < 0) return ""
+  if (value < 1) return "1분 미만"
+  const hours = Math.floor(value / 60)
+  const remainder = Math.round(value % 60)
+  return hours ? `${hours}시간${remainder ? ` ${remainder}분` : ""}` : `${remainder}분`
+}
+
 const normalizeCategory = (category = "") => {
   const value = String(category).toLowerCase()
   if (/카페|coffee|cafe|dessert/.test(value)) return "카페"
@@ -84,7 +131,7 @@ const normalizeAIPlan = (response) => {
   const dayEntries = entries.filter((entry) => getDayPlaces(entry))
   if (dayEntries.length > 0) {
     return dayEntries.map((day, dayIndex) => ({
-      id: dayIndex + 1,
+      id: getDayNumber(day.day ?? day.dayNumber ?? day.day_number ?? day.dayIndex ?? day.day_index, dayIndex + 1),
       date: day.date || day.dayDate || day.day_date || "",
       places: getDayPlaces(day).map((item, placeIndex) => {
         const itemObject = typeof item === "string" ? { name: item } : item
@@ -111,36 +158,57 @@ const normalizeAIPlan = (response) => {
           nestedLocation.label,
           typeof rawPlace.location === "string" ? rawPlace.location : "",
         ].find((value) => typeof value === "string" && value.trim()) || "장소명 없음"
-        const start = place.time || place.visitTime || place.visit_time || place.startTime || place.start_time || ""
+        const start = place.time || place.visitTime || place.visit_time || place.startTime || place.start_time || place.scheduledTime || place.scheduled_time || place.arrivalTime || place.arrival_time || ""
+        const end = place.endTime || place.end_time || place.finishTime || place.finish_time || place.departureTime || place.departure_time || ""
+        const visitMinutes = Number(place.visitDurationMinutes ?? place.visit_duration_minutes ?? place.visitDuration ?? place.visit_duration ?? place.stayMinutes ?? place.stay_minutes)
         const coordinates = place.coordinates || place.position || nestedLocation.coordinates || nestedLocation.position
         return {
           ...place,
           id: place.id || `day-${dayIndex + 1}-place-${placeIndex + 1}`,
           name: name.trim(),
           time: String(start).slice(0, 5),
+          endTime: String(end).slice(0, 5),
+          visitDurationMinutes: Number.isFinite(visitMinutes) && visitMinutes > 0 ? visitMinutes : null,
           description: place.description || place.reason || place.desc || "",
           category: normalizeCategory(place.category || place.type || place.kind || place.categoryName || place.category_name || ""),
           latitude: place.latitude ?? place.lat ?? coordinates?.lat ?? coordinates?.latitude,
           longitude: place.longitude ?? place.lng ?? coordinates?.lng ?? coordinates?.longitude,
+          move: place.move || place.route || place.routeInfo || place.route_info || place.routeDetails || place.route_details || place.directions || place.movement || place.moveInfo || place.move_info || place.legs || place.segments || place.steps,
           address: place.address || place.roadAddress || place.road_address || place.locationAddress || place.location_address || nestedLocation.address || nestedLocation.roadAddress || nestedLocation.road_address || (typeof rawPlace.location === "string" ? rawPlace.location : ""),
         }
       }),
     }))
   }
 
-  const namedPlaces = entries.filter((entry) => entry && typeof entry === "object" && (entry.name || entry.placeName || entry.place_name || entry.title))
+  const hasPlaceName = (entry) => {
+    if (!entry || typeof entry !== "object") return false
+    const location = entry.location && typeof entry.location === "object" ? entry.location : {}
+    return [
+      entry.name, entry.placeName, entry.place_name, entry.locationName,
+      entry.location_name, entry.title, entry.label, location.name,
+      location.placeName, location.place_name, location.title,
+      location.label, typeof entry.location === "string" ? entry.location : "",
+    ].some((value) => typeof value === "string" && value.trim())
+  }
+  const namedPlaces = entries.filter(hasPlaceName)
   if (namedPlaces.length === 0) return []
   const grouped = new Map()
   namedPlaces.forEach((place) => {
-    const dayNumber = Number(place.day ?? place.dayNumber ?? place.day_number ?? 1) || 1
+    const dayNumber = getDayNumber(place.day ?? place.dayNumber ?? place.day_number ?? place.dayIndex ?? place.day_index, 1)
     if (!grouped.has(dayNumber)) grouped.set(dayNumber, [])
     grouped.get(dayNumber).push(place)
   })
-  return [...grouped.entries()].sort(([a], [b]) => a - b).map(([dayNumber, places]) => ({
-    id: dayNumber,
-    date: "",
-    places: normalizeAIPlan([{ places }])[0]?.places || [],
-  }))
+  return [...grouped.entries()].sort(([a], [b]) => a - b).map(([dayNumber, places]) => {
+    const normalizedPlaces = normalizeAIPlan([{ places }])[0]?.places || []
+    return {
+      id: dayNumber,
+      date: "",
+      places: normalizedPlaces.map((place, placeIndex) => ({
+        ...place,
+        id: places[placeIndex]?.id || `day-${dayNumber}-place-${placeIndex + 1}`,
+      })),
+    }
+  })
 }
 
 
@@ -413,7 +481,8 @@ function SortablePlace({
           ) : (
             <div className="flex items-center gap-1 text-sm font-semibold text-gray-700">
               <Clock3 size={16} />
-              {formatTime(place.time)}
+              <span>{place.time ? `${formatTime(place.time)}${place.endTime ? ` – ${formatTime(place.endTime)}` : ""}` : "시간 미정"}</span>
+              {place.visitDurationMinutes && <span className="text-xs font-normal text-gray-400">· 체류 {formatDuration(place.visitDurationMinutes)}</span>}
             </div>
           )}
         </div>
@@ -571,7 +640,7 @@ export default function Result({
     setSelectedDayId(day.id)
     setActiveRoute({
       dayId: day.id,
-      dayLabel: `DAY ${dayIndex + 1} · ${getTravelDate(day)}`,
+      dayLabel: `DAY ${day.id} · ${getTravelDate(day)}`,
       fromPlace,
       toPlace,
     })
@@ -1047,7 +1116,7 @@ export default function Result({
         backgroundColor: dayColors[dayIndex % dayColors.length].soft,
         borderColor: dayColors[dayIndex % dayColors.length].main,
       } : undefined}
-    ><span className="h-2 w-2 rounded-full" style={{ backgroundColor: dayColors[dayIndex % dayColors.length].main }} />DAY {dayIndex + 1}<span className="font-normal opacity-75">{getTravelDate(day)}</span></button>
+    ><span className="h-2 w-2 rounded-full" style={{ backgroundColor: dayColors[dayIndex % dayColors.length].main }} />DAY {day.id}<span className="font-normal opacity-75">{getTravelDate(day)}</span></button>
   ))}
 </div>
 <div className="mb-4 flex flex-wrap items-center gap-2" aria-label="장소 종류 필터">
@@ -1126,7 +1195,7 @@ export default function Result({
                           }}
                         >
                           <span className="h-2 w-2 rounded-full" style={{ backgroundColor: dayColors[dayIndex % dayColors.length].main }} />
-                          DAY {dayIndex + 1}
+                          DAY {day.id}
                         </div>
 
                         <h2 className="mt-1 text-xl font-bold text-gray-900">
@@ -1282,7 +1351,7 @@ export default function Result({
           <section role="dialog" aria-modal="true" aria-labelledby="day-flow-title" className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs font-bold uppercase tracking-wide text-violet-600">DAY {activeDayFlow.dayIndex + 1} 동선 · {getTravelDate(activeDayFlow.day)}</p>
+                <p className="text-xs font-bold uppercase tracking-wide text-violet-600">DAY {activeDayFlow.day.id} 동선 · {getTravelDate(activeDayFlow.day)}</p>
                 <h2 id="day-flow-title" className="mt-1 text-xl font-bold text-gray-900">하루 동선</h2>
                 <p className="mt-1 text-sm text-gray-500">AI가 만든 방문 순서입니다.</p>
               </div>
@@ -1326,11 +1395,33 @@ export default function Result({
               <div className="min-w-0 flex-1 text-right"><p className="truncate text-sm font-semibold text-gray-900">{activeRoute.toPlace.name}</p><p className="mt-1 text-xs text-gray-400">도착</p></div>
             </div>
 
-            <p className="rounded-2xl bg-gray-50 p-4 text-sm leading-6 text-gray-600">
-              {activeRoute.toPlace.move || activeRoute.toPlace.route || activeRoute.toPlace.routeInfo
-                ? JSON.stringify(activeRoute.toPlace.move || activeRoute.toPlace.route || activeRoute.toPlace.routeInfo, null, 2)
-                : "백엔드 응답에 이 구간의 이동 경로 정보가 포함되지 않았습니다."}
-            </p>
+            {(() => {
+              const legs = getRouteLegs(activeRoute.toPlace)
+              if (legs.length === 0) {
+                return <p className="rounded-2xl bg-amber-50 p-4 text-sm leading-6 text-amber-800">이 장소에 연결된 경로 단계가 없어요. 백엔드 응답의 경로 배열을 확인해주세요.</p>
+              }
+
+              const totalMinutes = legs.reduce((sum, leg) => sum + (Number(leg.duration_minutes ?? leg.durationMinutes) || 0), 0)
+              const totalMeters = legs.reduce((sum, leg) => sum + (Number(leg.distance_meters ?? leg.distanceMeters) || 0), 0)
+              const mode = legs.find((leg) => leg.transport_mode || leg.transportMode)?.transport_mode || legs.find((leg) => leg.transportMode)?.transportMode
+              const modeLabel = ({ DRIVING: "자동차", WALKING: "도보", TRANSIT: "대중교통", BICYCLING: "자전거" })[String(mode || "").toUpperCase()] || mode
+
+              return <>
+                <div className="mb-3 flex flex-wrap gap-2">
+                  {modeLabel && <span className="rounded-full bg-sky-50 px-3 py-1.5 text-sm font-semibold text-sky-700">{modeLabel}</span>}
+                  {totalMinutes > 0 && <span className="rounded-full bg-violet-50 px-3 py-1.5 text-sm font-semibold text-violet-700">약 {formatDuration(totalMinutes)}</span>}
+                  {totalMeters > 0 && <span className="rounded-full bg-gray-100 px-3 py-1.5 text-sm font-semibold text-gray-700">{totalMeters >= 1000 ? `${(totalMeters / 1000).toFixed(1)}km` : `${Math.round(totalMeters)}m`}</span>}
+                </div>
+                <ol className="space-y-2 rounded-2xl bg-gray-50 p-4">
+                  {legs.map((leg, index) => <li key={`${leg.instruction || "route-step"}-${index}`} className="flex gap-3 text-sm leading-6 text-gray-700">
+                    <span className="shrink-0 font-semibold text-sky-700">{index + 1}</span>
+                    <span className="min-w-0 flex-1">{leg.instruction || leg.direction || leg.line_name || leg.lineName || "이동 구간"}</span>
+                    {(leg.duration_minutes ?? leg.durationMinutes) != null && <span className="shrink-0 text-xs text-gray-500">{formatDuration(leg.duration_minutes ?? leg.durationMinutes)}</span>}
+                  </li>)}
+                </ol>
+              </>
+            })()}
+
             <button type="button" onClick={() => setActiveRoute(null)} className="mt-5 w-full rounded-xl bg-slate-900 px-4 py-3 font-semibold text-white hover:bg-slate-800">닫기</button>
           </section>
         </div>
