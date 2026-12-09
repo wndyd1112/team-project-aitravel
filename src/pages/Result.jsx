@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react"
 import NaverMap from "../components/NaverMap"
 import PlaceIcon from "../components/PlaceIcon"
-import { geocodeAddress, searchPlaces } from "../api/travel"
+import { geocodeAddress, reviseTravelPlan, searchPlaces } from "../api/travel"
 import {
   DndContext,
   closestCenter,
@@ -188,7 +188,7 @@ const normalizeAIPlan = (response) => {
         ].find((value) => typeof value === "string" && value.trim()) || "장소명 없음"
         const start = place.time || place.visitTime || place.visit_time || place.startTime || place.start_time || place.scheduledTime || place.scheduled_time || place.arrivalTime || place.arrival_time || ""
         const end = place.endTime || place.end_time || place.finishTime || place.finish_time || place.departureTime || place.departure_time || ""
-        const visitMinutes = Number(place.visitDurationMinutes ?? place.visit_duration_minutes ?? place.visitDuration ?? place.visit_duration ?? place.stayMinutes ?? place.stay_minutes)
+        const visitMinutes = Number(place.visitDurationMinutes ?? place.visit_duration_minutes ?? place.stay_duration_minutes ?? place.visitDuration ?? place.visit_duration ?? place.stayMinutes ?? place.stay_minutes)
         const coordinates = place.coordinates || place.position || nestedLocation.coordinates || nestedLocation.position
         return {
           ...place,
@@ -201,7 +201,7 @@ const normalizeAIPlan = (response) => {
           category: normalizeCategory(place.style || place.category || place.type || place.kind || place.categoryName || place.category_name || nestedLocation.style || ""),
           latitude: place.latitude ?? place.lat ?? coordinates?.lat ?? coordinates?.latitude,
           longitude: place.longitude ?? place.lng ?? coordinates?.lng ?? coordinates?.longitude,
-          move: place.move || place.route || place.routeInfo || place.route_info || place.routeDetails || place.route_details || place.directions || place.movement || place.moveInfo || place.move_info || place.legs || place.segments || place.steps,
+          move: place.route_from_prev || place.routeFromPrev || place.move || place.route || place.routeInfo || place.route_info || place.routeDetails || place.route_details || place.directions || place.movement || place.moveInfo || place.move_info || place.legs || place.segments || place.steps,
           address: place.address || place.roadAddress || place.road_address || place.locationAddress || place.location_address || nestedLocation.address || nestedLocation.roadAddress || nestedLocation.road_address || (typeof rawPlace.location === "string" ? rawPlace.location : ""),
         }
       }),
@@ -708,10 +708,12 @@ export default function Result({
   const [placeSearchResults, setPlaceSearchResults] = useState([])
   const [selectedPlaceResult, setSelectedPlaceResult] = useState(null)
   const [isSearchingPlaces, setIsSearchingPlaces] = useState(false)
+  const [isRevisingItinerary, setIsRevisingItinerary] = useState(false)
   const [newPlaceDescription, setNewPlaceDescription] =
     useState("")
   const [newPlaceCategory, setNewPlaceCategory] =
     useState("관광")
+  const [newPlaceVisitTime, setNewPlaceVisitTime] = useState("18:00")
 
   useEffect(() => {
     const query = placeSearchText.trim()
@@ -841,13 +843,17 @@ export default function Result({
     setSelectedPlaceResult(null)
     setNewPlaceDescription("")
     setNewPlaceCategory("관광")
+    setNewPlaceVisitTime("18:00")
     setIsPlaceSearchOpen(true)
   }
 
-  const handleConfirmAddPlace = () => {
+  const handleConfirmAddPlace = async () => {
     const selectedPlace = selectedPlaceResult
 
-    if (!selectedPlace || selectedDayIndex === null) return
+    if (!selectedPlace || selectedDayIndex === null || isRevisingItinerary) return
+
+    const selectedDay = plan[selectedDayIndex]
+    if (!selectedDay) return
 
     const categoryIcons = {
       관광: Landmark,
@@ -858,34 +864,165 @@ export default function Result({
     }
 
     const newPlace = {
-      id: `place-${Date.now()}`,
-      time: "18:00",
+      id: selectedPlace.id ?? `place-${Date.now()}`,
+      time: newPlaceVisitTime,
       name: selectedPlace.name,
       address: selectedPlace.address,
       latitude: Number(selectedPlace.latitude),
       longitude: Number(selectedPlace.longitude),
       description: newPlaceDescription.trim(),
       category: newPlaceCategory,
+      style: newPlaceCategory,
       icon: categoryIcons[newPlaceCategory] || Landmark,
     }
 
-    setPlan((currentPlan) =>
-      currentPlan.map((day, index) => {
-        if (index !== selectedDayIndex) return day
+    const getCoordinates = (place) => {
+      const nested = place?.location && typeof place.location === "object" ? place.location : {}
+      const coordinates = place?.coordinates || place?.position || nested.coordinates || nested.position
+      const latitude = Number(place?.latitude ?? place?.lat ?? nested.latitude ?? nested.lat ?? coordinates?.latitude ?? coordinates?.lat)
+      const longitude = Number(place?.longitude ?? place?.lng ?? nested.longitude ?? nested.lng ?? coordinates?.longitude ?? coordinates?.lng)
+      return Number.isFinite(latitude) && Number.isFinite(longitude) ? { latitude, longitude } : null
+    }
+    const makeLocation = (place, fallbackId) => {
+      const coordinates = getCoordinates(place)
+      if (!coordinates) throw new Error(`${place?.name || "장소"}의 좌표를 찾지 못했습니다.`)
+      const candidateId = Number(place?.id ?? place?.locationId ?? place?.location_id)
+      return {
+        id: Number.isInteger(candidateId) ? candidateId : fallbackId,
+        name: place?.name || place?.place_name || "장소명 없음",
+        latitude: coordinates.latitude,
+        longitude: coordinates.longitude,
+        style: place?.style || place?.category || place?.type || "관광",
+        address: place?.address || place?.roadAddress || place?.road_address || null,
+      }
+    }
+    const addMinutesToTime = (time, minutes) => {
+      const [hours, mins] = String(time || "09:00").split(":").map(Number)
+      const total = (hours * 60) + mins + minutes
+      return `${String(Math.floor(total / 60) % 24).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`
+    }
+    const toRouteInfo = (place) => {
+      const raw = place.route_from_prev || place.routeFromPrev || place.move
+      if (!raw) return null
+      const segments = Array.isArray(raw) ? raw : Array.isArray(raw.segments) ? raw.segments : []
+      const routeLike = Array.isArray(raw) || raw.transport_mode || raw.transportMode || raw.duration_minutes != null || raw.distance_meters != null || segments.length > 0
+      if (!routeLike) return null
+      const durationFromSegments = segments.reduce((total, segment) => total + (Number(segment.duration_minutes ?? segment.durationMinutes) || 0), 0)
+      const distances = segments.map((segment) => Number(segment.distance_meters ?? segment.distanceMeters)).filter(Number.isFinite)
+      const distanceFromSegments = distances.length ? distances.reduce((total, value) => total + value, 0) : null
+      return {
+        transport_mode: raw.transport_mode || raw.transportMode || segments[0]?.transport_mode || segments[0]?.transportMode || "DRIVING",
+        duration_minutes: Number(raw.duration_minutes ?? raw.durationMinutes) || durationFromSegments,
+        distance_meters: raw.distance_meters ?? raw.distanceMeters ?? distanceFromSegments,
+        transfer_count: raw.transfer_count ?? raw.transferCount ?? null,
+        route_source: raw.route_source || raw.routeSource || "frontend_existing_itinerary",
+        segments,
+      }
+    }
 
-        return {
-          ...day,
-          places: [...day.places, newPlace],
+    setIsRevisingItinerary(true)
+    try {
+      const revisionLocation = makeLocation(newPlace, -Date.now())
+      const currentScheduleDays = plan.map((day, dayIndex) => ({
+        day: Number(day.id) || dayIndex + 1,
+        date: day.date || getTravelDate(day),
+        schedule: (day.places || []).map((place, placeIndex) => {
+          const location = makeLocation(place, -((dayIndex + 1) * 1000 + placeIndex + 1))
+          const arrivalTime = place.time || place.visitTime || place.visit_time || "09:00"
+          const stayMinutes = Math.round(Number(getStayMinutes(place) || 60))
+          const departureTime = place.endTime || place.departure_time || addMinutesToTime(arrivalTime, stayMinutes)
+          const route = toRouteInfo(place)
+          return {
+            location,
+            arrival_time: arrivalTime,
+            departure_time: departureTime,
+            stay_duration_minutes: stayMinutes,
+            wait_time_minutes: Math.round(Number(place.wait_time_minutes ?? place.waitTimeMinutes) || 0),
+            travel_time_from_prev_minutes: Math.round(Number(place.travel_time_from_prev_minutes ?? place.travelTimeFromPrevMinutes ?? route?.duration_minutes ?? route?.durationMinutes) || 0),
+            estimated_rating: Number(place.estimated_rating ?? place.estimatedRating) || 0,
+            route_from_prev: route,
+          }
+        }),
+      }))
+      const currentLocations = currentScheduleDays.flatMap((day) => day.schedule.map((item) => item.location))
+      const startSource = {
+        id: travelData?.startPlaceLocation?.id ?? travelData?.startLocation?.id ?? -1,
+        name: travelData?.startPlace || travelData?.arrivalPlace || "여행 시작",
+        address: travelData?.startPlaceLocation?.address || travelData?.startPlace || travelData?.arrivalPlace || "",
+        ...(travelData?.startPlaceLocation || travelData?.startLocation || {}),
+      }
+      let startLocation
+      try {
+        startLocation = makeLocation(startSource, -1)
+      } catch {
+        const query = String(travelData?.startPlace || travelData?.arrivalPlace || "").trim()
+        const matches = query ? await searchPlaces(query) : []
+        const match = Array.isArray(matches) ? matches[0] : null
+        if (match && getCoordinates(match)) startLocation = makeLocation(match, -1)
+        if (!startLocation && query) {
+          const addresses = await geocodeAddress(query)
+          const address = Array.isArray(addresses) ? addresses[0] : null
+          if (address && getCoordinates(address)) startLocation = makeLocation({ ...address, name: query }, -1)
         }
-      })
-    )
+        if (!startLocation) throw new Error("여행 시작 위치의 좌표가 없어 일정을 수정할 수 없습니다.")
+      }
 
-    setIsPlaceSearchOpen(false)
-    setSelectedDayIndex(null)
-    setPlaceSearchText("")
-    setPlaceSearchResults([])
-    setSelectedPlaceResult(null)
-    setNewPlaceDescription("")
+      const travelRequest = {
+        destination: travelData?.destination || "",
+        startDate: travelData?.startDate || travelData?.arrivalDate || "",
+        endDate: travelData?.endDate || travelData?.departureDate || "",
+        startTime: travelData?.startTime || travelData?.arrivalTime || "09:00",
+        endTime: travelData?.endTime || travelData?.departureTime || "21:00",
+        styles: Array.isArray(travelData?.styles) ? travelData.styles : [],
+        disliked: travelData?.disliked || "",
+        transport: travelData?.transport || "DRIVING",
+        people: Number(travelData?.people) || 1,
+        budget: Number(travelData?.budget) || 0,
+        startPlace: travelData?.startPlace || travelData?.arrivalPlace || "",
+        endPlace: travelData?.endPlace || travelData?.departurePlace || "",
+        startLocation,
+        locations: [...currentLocations, revisionLocation],
+      }
+      const revisionRequest = {
+        itineraryRequest: travelRequest,
+        currentItinerary: {
+          days: currentScheduleDays,
+          total_locations: currentLocations.length,
+          total_travel_time_minutes: currentScheduleDays.reduce((total, day) => total + day.schedule.reduce((sum, item) => sum + item.travel_time_from_prev_minutes, 0), 0),
+        },
+        regenerateFromDay: Number(selectedDay.id) || selectedDayIndex + 1,
+        regenerateScope: "DAY",
+        fixedVisits: [{
+          day: Number(selectedDay.id) || selectedDayIndex + 1,
+          location: revisionLocation,
+          arrival_time: newPlaceVisitTime,
+          departure_time: null,
+        }],
+      }
+
+      const response = await reviseTravelPlan(revisionRequest)
+      const revisedDays = normalizeAIPlan(response)
+      const revisedDay = revisedDays.find((day) => Number(day.id) === (Number(selectedDay.id) || selectedDayIndex + 1))
+      if (!revisedDay) throw new Error("백엔드 응답에서 수정된 날짜의 일정을 찾지 못했습니다.")
+
+      setPlan((currentPlan) => currentPlan.map((day, index) => (
+        index === selectedDayIndex ? revisedDay : day
+      )))
+      setActiveRoute(null)
+      setIsPlaceSearchOpen(false)
+      setSelectedDayIndex(null)
+      setPlaceSearchText("")
+      setPlaceSearchResults([])
+      setSelectedPlaceResult(null)
+      setNewPlaceDescription("")
+      const insertedPlace = revisedDay.places.find((place) => place.name === newPlace.name)
+      setActivePlaceId(insertedPlace?.id ?? newPlace.id)
+    } catch (error) {
+      console.error("일정 수정 오류:", error)
+      alert(`장소 추가 실패: ${error.message}`)
+    } finally {
+      setIsRevisingItinerary(false)
+    }
   }
 
 
@@ -1285,15 +1422,18 @@ export default function Result({
                             />
                             {!isEditing && placeIndex < day.places.length - 1 && (() => {
                               const nextPlace = day.places[placeIndex + 1]
+                              const routeSummary = summarizeRouteLegs(getRouteLegs(nextPlace))
                               return (
                                 <button
                                   type="button"
                                   onClick={() => handleOpenRoute(day, place, nextPlace)}
-                                  className="group flex w-full items-center gap-3 px-4 py-1.5 text-left text-gray-500 hover:text-sky-700"
+                                  className="group flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-left text-gray-500 hover:text-sky-700"
                                   aria-label={`${place.name}에서 ${nextPlace.name}까지 이동 정보 보기`}
                                 >
                                   <span className="ml-[9px] h-5 border-l-2 border-dashed border-gray-200" />
                                   <span className="inline-flex items-center gap-1 text-xs font-medium">이동 정보 <ArrowRight size={13} /></span>
+                                  {routeSummary.durationLabel && <span className="text-xs font-semibold text-violet-700">{routeSummary.durationLabel}</span>}
+                                  {routeSummary.distanceLabel && <span className="text-xs text-gray-500">{routeSummary.distanceLabel}</span>}
                                 </button>
                               )
                             })()}
@@ -1541,7 +1681,7 @@ export default function Result({
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-4 py-6"
           onClick={(e) => {
-            if (e.target === e.currentTarget) {
+            if (e.target === e.currentTarget && !isRevisingItinerary) {
               setIsPlaceSearchOpen(false)
             }
           }}
@@ -1564,6 +1704,7 @@ export default function Result({
               <button
                 type="button"
                 onClick={() => setIsPlaceSearchOpen(false)}
+                disabled={isRevisingItinerary}
                 className="rounded-full p-2 text-gray-500 hover:bg-gray-100"
                 aria-label="팝업 닫기"
               >
@@ -1582,6 +1723,7 @@ export default function Result({
                 autoFocus
                 value={placeSearchText}
                 onChange={(e) => { setPlaceSearchText(e.target.value); setSelectedPlaceResult(null) }}
+                disabled={isRevisingItinerary}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault()
@@ -1608,6 +1750,19 @@ export default function Result({
 
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <div>
+                <label htmlFor="new-place-visit-time" className="mb-2 block text-sm font-semibold text-gray-700">
+                  방문 시간
+                </label>
+                <input
+                  id="new-place-visit-time"
+                  type="time"
+                  value={newPlaceVisitTime}
+                  onChange={(e) => setNewPlaceVisitTime(e.target.value)}
+                  disabled={isRevisingItinerary}
+                  className="w-full rounded-xl border border-gray-200 px-3 py-3 text-sm outline-none focus:border-sky-500 disabled:bg-gray-100"
+                />
+              </div>
+              <div>
                 <label htmlFor="new-place-category" className="mb-2 block text-sm font-semibold text-gray-700">
                   장소 유형
                 </label>
@@ -1615,6 +1770,7 @@ export default function Result({
                   id="new-place-category"
                   value={newPlaceCategory}
                   onChange={(e) => setNewPlaceCategory(e.target.value)}
+                  disabled={isRevisingItinerary}
                   className="w-full rounded-xl border border-gray-200 px-3 py-3 text-sm outline-none focus:border-sky-500"
                 >
                   <option value="관광">관광</option>
@@ -1633,6 +1789,7 @@ export default function Result({
                   type="text"
                   value={newPlaceDescription}
                   onChange={(e) => setNewPlaceDescription(e.target.value)}
+                  disabled={isRevisingItinerary}
                   placeholder="예: 점심 식사"
                   className="w-full rounded-xl border border-gray-200 px-3 py-3 text-sm outline-none focus:border-sky-500"
                 />
@@ -1642,7 +1799,8 @@ export default function Result({
             <div className="mt-6 flex justify-end gap-3">
               <button
                 type="button"
-                onClick={() => setIsPlaceSearchOpen(false)}
+                onClick={() => { if (!isRevisingItinerary) setIsPlaceSearchOpen(false) }}
+                disabled={isRevisingItinerary}
                 className="rounded-xl border border-gray-200 px-5 py-3 text-sm font-semibold text-gray-600 hover:bg-gray-50"
               >
                 취소
@@ -1650,10 +1808,10 @@ export default function Result({
               <button
                 type="button"
                 onClick={handleConfirmAddPlace}
-                disabled={!selectedPlaceResult}
+                disabled={!selectedPlaceResult || isRevisingItinerary}
                 className="rounded-xl bg-sky-500 px-5 py-3 text-sm font-semibold text-white hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                일정에 추가
+                {isRevisingItinerary ? "일정을 다시 조정하고 있어요…" : "일정에 추가"}
               </button>
             </div>
           </section>

@@ -58,6 +58,11 @@ export function createTravelPlan(travelData) {
   return postTravelData("/trips", travelData)
 }
 
+// 현재 일정을 기준으로 사용자가 추가한 장소를 반영해 다시 조정합니다.
+export function reviseTravelPlan(revisionData) {
+  return postTravelData("/trips/revise", revisionData)
+}
+
 // 여행 스타일별 장소 추천
 export function getPlacesByStyles(travelData) {
   return postTravelData("/places-by-styles", travelData)
