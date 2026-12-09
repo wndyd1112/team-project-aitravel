@@ -300,7 +300,7 @@ const regionData = {
 
 
 
-export default function Home({ onCreatePlan }) {
+export default function Home({ onCreatePlan, isCreating = false }) {
   const [destination, setDestination] = useState("")
 
   const [arrivalSido, setArrivalSido] = useState("")
@@ -809,9 +809,10 @@ export default function Home({ onCreatePlan }) {
               <button
                 type="button"
                 onClick={handleCreatePlan}
-                className="flex-1 rounded-2xl bg-sky-500 px-6 py-4 text-sm font-bold text-white transition hover:bg-sky-600"
+                disabled={isCreating}
+                className="flex-1 rounded-2xl bg-sky-500 px-6 py-4 text-sm font-bold text-white transition hover:bg-sky-600 disabled:cursor-wait disabled:opacity-60"
               >
-                여행 계획 만들기
+                {isCreating ? "생성 중…" : "여행 계획 만들기"}
               </button>
 
             </div>

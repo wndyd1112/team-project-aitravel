@@ -1,6 +1,6 @@
 
 import { useCallback, useEffect, useState } from "react"
-import { Search, Bell, User, Menu, X } from "lucide-react"
+import { Search, Bell, User, Menu, X, LoaderCircle } from "lucide-react"
 import Start from "./pages/Start"
 import Home from "./pages/Home"
 import Result from "./pages/Result"
@@ -334,6 +334,29 @@ function App() {
         )}
 
       </main>
+
+      {isCreating && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/45 px-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="trip-creation-title"
+          aria-describedby="trip-creation-description"
+          aria-busy="true"
+        >
+          <section className="w-full max-w-sm rounded-3xl bg-white px-8 py-9 text-center shadow-2xl">
+            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-sky-50 text-sky-600">
+              <LoaderCircle size={38} className="animate-spin" aria-hidden="true" />
+            </div>
+            <h2 id="trip-creation-title" className="text-xl font-bold text-gray-900">
+              여행 계획을 만들고 있어요
+            </h2>
+            <p id="trip-creation-description" className="mt-2 text-sm leading-6 text-gray-500" role="status" aria-live="polite">
+              서버에 요청을 보냈습니다. 생성이 끝나면 일정 화면으로 자동 이동합니다.
+            </p>
+          </section>
+        </div>
+      )}
 
       {isTripChoiceOpen && savedTrip?.travelData && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 px-4 py-6 backdrop-blur-sm">
