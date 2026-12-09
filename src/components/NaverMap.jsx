@@ -25,13 +25,25 @@ const getItineraryIcon = (categoryIcon, color, active = false) => ({
 })
 
 const getCoordinates = (place) => {
-  const coordinates = place?.coordinates || place?.position
-  const lat = place?.latitude ?? place?.lat ?? coordinates?.lat ?? coordinates?.latitude
-  const lng = place?.longitude ?? place?.lng ?? coordinates?.lng ?? coordinates?.longitude
+  const nestedLocation = place?.location && typeof place.location === "object" ? place.location : {}
+  const coordinates = place?.coordinates || place?.position || nestedLocation.coordinates || nestedLocation.position
+  const lat = place?.latitude ?? place?.lat ?? nestedLocation.latitude ?? nestedLocation.lat ?? coordinates?.lat ?? coordinates?.latitude
+  const lng = place?.longitude ?? place?.lng ?? nestedLocation.longitude ?? nestedLocation.lng ?? coordinates?.lng ?? coordinates?.longitude
   if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
     return [Number(lat), Number(lng)]
   }
   return null
+}
+
+const getPlaceSearchQuery = (place) => {
+  const location = place?.location
+  const locationText = typeof location === "string"
+    ? location
+    : location && typeof location === "object"
+      ? location.name || location.placeName || location.place_name || location.address || location.roadAddress || location.road_address || ""
+      : ""
+  const value = place?.address || place?.roadAddress || place?.road_address || locationText || place?.name
+  return typeof value === "string" ? value.trim() : ""
 }
 
 export default function NaverMap({
@@ -165,7 +177,7 @@ export default function NaverMap({
         return
       }
 
-      const query = String(place.address || place.location || place.name || "").trim()
+      const query = getPlaceSearchQuery(place)
       const fallback = knownPlaceCoordinates[String(place.name || "").replaceAll(" ", "")]
       if (!query) {
         resolvedCount += 1

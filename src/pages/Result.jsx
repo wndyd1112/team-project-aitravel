@@ -87,19 +87,42 @@ const normalizeAIPlan = (response) => {
       id: dayIndex + 1,
       date: day.date || day.dayDate || day.day_date || "",
       places: getDayPlaces(day).map((item, placeIndex) => {
-        const place = typeof item === "string" ? { name: item } : (item.place && typeof item.place === "object" ? { ...item, ...item.place } : item)
-        const name = place.name || place.placeName || place.place_name || place.title || "장소명 없음"
+        const itemObject = typeof item === "string" ? { name: item } : item
+        const nestedPlace = itemObject?.place && typeof itemObject.place === "object"
+          ? itemObject.place
+          : {}
+        const rawPlace = { ...nestedPlace, ...itemObject }
+        const nestedLocation = rawPlace.location && typeof rawPlace.location === "object"
+          ? rawPlace.location
+          : {}
+        const place = { ...nestedLocation, ...rawPlace }
+        const name = [
+          place.name,
+          place.placeName,
+          place.place_name,
+          place.locationName,
+          place.location_name,
+          place.title,
+          place.label,
+          nestedLocation.name,
+          nestedLocation.placeName,
+          nestedLocation.place_name,
+          nestedLocation.title,
+          nestedLocation.label,
+          typeof rawPlace.location === "string" ? rawPlace.location : "",
+        ].find((value) => typeof value === "string" && value.trim()) || "장소명 없음"
         const start = place.time || place.visitTime || place.visit_time || place.startTime || place.start_time || ""
+        const coordinates = place.coordinates || place.position || nestedLocation.coordinates || nestedLocation.position
         return {
           ...place,
           id: place.id || `day-${dayIndex + 1}-place-${placeIndex + 1}`,
-          name,
+          name: name.trim(),
           time: String(start).slice(0, 5),
           description: place.description || place.reason || place.desc || "",
-          category: normalizeCategory(place.category || place.type || place.kind || ""),
-          latitude: place.latitude ?? place.lat ?? place.coordinates?.lat ?? place.coordinates?.latitude,
-          longitude: place.longitude ?? place.lng ?? place.coordinates?.lng ?? place.coordinates?.longitude,
-          address: place.address || place.locationAddress || place.location_address || "",
+          category: normalizeCategory(place.category || place.type || place.kind || place.categoryName || place.category_name || ""),
+          latitude: place.latitude ?? place.lat ?? coordinates?.lat ?? coordinates?.latitude,
+          longitude: place.longitude ?? place.lng ?? coordinates?.lng ?? coordinates?.longitude,
+          address: place.address || place.roadAddress || place.road_address || place.locationAddress || place.location_address || nestedLocation.address || nestedLocation.roadAddress || nestedLocation.road_address || (typeof rawPlace.location === "string" ? rawPlace.location : ""),
         }
       }),
     }))
