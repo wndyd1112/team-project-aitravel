@@ -41,6 +41,10 @@ class ItineraryRequest(BaseModel):
     budget: int = 0
     startPlace: Optional[str] = ""
     endPlace: Optional[str] = ""
+    endLocation: Optional[Location] = Field(
+        default=None,
+        description="마지막 날 종료 시각까지 도착해야 하는 장소의 좌표 정보",
+    )
 
     # Candidate pool and starting point supplied by the backend.
     startLocation: Location = Field(

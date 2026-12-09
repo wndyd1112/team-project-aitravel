@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import logging
 import math
 import os
@@ -108,7 +108,7 @@ async def fetch_duration_async(
     return origin_id, dest_id, route.duration_minutes * 60
 
 
-def _estimated_route(
+def build_estimated_route(
     origin: Location,
     dest: Location,
     mode: str,
@@ -170,7 +170,7 @@ async def fetch_route_async(
 
     if mode == "WALK":
         seconds = calculate_haversine_minutes(origin, dest, speed_kmh=4.0)
-        return origin_id, dest_id, _estimated_route(origin, dest, mode, seconds)
+        return origin_id, dest_id, build_estimated_route(origin, dest, mode, seconds)
 
     try:
         if mode == "DRIVING":
@@ -293,7 +293,7 @@ async def fetch_route_async(
             dest,
             speed_kmh=_fallback_speed(mode),
         )
-        return origin_id, dest_id, _estimated_route(origin, dest, mode, seconds)
+        return origin_id, dest_id, build_estimated_route(origin, dest, mode, seconds)
 
 
 async def fetch_travel_routes_async(

@@ -6,7 +6,7 @@ from typing import Dict, List, Optional, Tuple
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from external_api import fetch_travel_routes_async
+from external_api import build_estimated_route, fetch_travel_routes_async
 from optimizer import CSPOptimizer
 from schemas import (
     DaySchedule,
@@ -96,10 +96,13 @@ async def optimize_itinerary(request: ItineraryRequest):
         )
 
     optimizer = CSPOptimizer(request)
+    terminal_cache = {}
     # IDs are unique in the route pool; the start location itself is not a visit candidate.
     pending_by_id = {}
     for location in request.locations:
-        if _same_place(location, request.startLocation):
+        if _same_place(location, request.startLocation) or (
+            request.endLocation is not None and _same_place(location, request.endLocation)
+        ):
             continue
         if any(_same_place(location, existing) for existing in pending_by_id.values()):
             continue
@@ -116,6 +119,7 @@ async def optimize_itinerary(request: ItineraryRequest):
         current_time = datetime.combine(current_date, daily_start)
         day_end = datetime.combine(current_date, daily_end)
         current_location = request.startLocation
+        terminal = request.endLocation if current_date == last_date else None
         schedule_items: List[ScheduleItem] = []
 
         days_left = total_days - day_offset
@@ -203,6 +207,10 @@ async def optimize_itinerary(request: ItineraryRequest):
                         departure_time <= day_end
                         and (next_meal_start is None or meal_due or departure_time <= next_meal_start)
                     ):
+                        if terminal is not None:
+                            onward = await _terminal_route(location, terminal, request.transport, optimizer, terminal_cache)
+                            if departure_time + timedelta(minutes=onward.duration_minutes) > day_end:
+                                continue
                         straight_distance = optimizer._haversine_distance(
                             current_location,
                             location,
@@ -275,6 +283,19 @@ async def optimize_itinerary(request: ItineraryRequest):
             current_time = departure_time
             current_location = location
             total_travel_time_min += travel_time
+
+        if terminal is not None:
+            last_departure = (
+                datetime.combine(current_date, time.fromisoformat(schedule_items[-1].departure_time))
+                if schedule_items else datetime.combine(current_date, daily_start)
+            )
+            final_stop = await _terminal_stop(
+                current_location, terminal, last_departure, day_end,
+                request.transport, optimizer, terminal_cache,
+            )
+            schedule_items.append(final_stop)
+            scheduled_ids.add(str(terminal.id))
+            total_travel_time_min += final_stop.travel_time_from_prev_minutes
 
         schedule_days.append(
             DaySchedule(
@@ -354,19 +375,47 @@ async def _route_details(origin: Location, destinations: List[Location], transpo
         for loc in missing:
             route = values.get(str(loc.id))
             if route is None:
-                route = TravelRouteInfo(
-                    transport_mode=transport.upper(),
-                    duration_minutes=optimizer.get_travel_time(origin, loc),
-                    route_source="ESTIMATE",
+                route = build_estimated_route(
+                    origin,
+                    loc,
+                    transport.upper(),
+                    optimizer.get_travel_time(origin, loc) * 60,
                 )
             cache[(origin.id, loc.id, transport)] = route
     return {loc.id: cache[(origin.id, loc.id, transport)] for loc in destinations}
+
+
+async def _terminal_route(
+    origin: Location, terminal: Location, transport: str, optimizer: CSPOptimizer, cache: dict,
+) -> TravelRouteInfo:
+    if _same_place(origin, terminal):
+        return build_estimated_route(origin, terminal, transport.upper(), 0)
+    routes = await _route_details(origin, [terminal], transport, optimizer, cache)
+    return routes[terminal.id]
+
+
+async def _terminal_stop(
+    origin: Location, terminal: Location, departure: datetime, deadline: datetime,
+    transport: str, optimizer: CSPOptimizer, cache: dict,
+) -> ScheduleItem:
+    route = await _terminal_route(origin, terminal, transport, optimizer, cache)
+    arrival = departure + timedelta(minutes=route.duration_minutes)
+    if arrival > deadline:
+        raise HTTPException(status_code=422, detail=f"종료 시각까지 {terminal.name}에 도착할 수 없습니다.")
+    arrival_text = arrival.strftime("%H:%M")
+    return ScheduleItem(
+        location=terminal, arrival_time=arrival_text, departure_time=arrival_text,
+        stay_duration_minutes=0, wait_time_minutes=0,
+        travel_time_from_prev_minutes=route.duration_minutes,
+        estimated_rating=optimizer.calculate_rating(terminal.rank or 999), route_from_prev=route,
+    )
 
 
 async def _fill_revision_window(
     *, optimizer: CSPOptimizer, current_location: Location, current_time: datetime,
     window_end: datetime, pending: List[Location], transport: str, route_cache: dict,
     next_fixed: Optional[Tuple[FixedVisit, datetime, Optional[datetime]]] = None,
+    terminal: Optional[Location] = None,
 ) -> Tuple[List[ScheduleItem], Location, datetime, List[Location]]:
     """Fill available time greedily, leaving enough time to reach the next pinned stop."""
     result: List[ScheduleItem] = []
@@ -389,6 +438,10 @@ async def _fill_revision_window(
                 fixed, fixed_arrival, _fixed_departure = next_fixed
                 onward = (await _route_details(location, [fixed.location], transport, optimizer, route_cache))[fixed.location.id].duration_minutes
                 if departure + timedelta(minutes=onward) > fixed_arrival:
+                    continue
+            if terminal is not None:
+                onward = await _terminal_route(location, terminal, transport, optimizer, route_cache)
+                if departure + timedelta(minutes=onward.duration_minutes) > window_end:
                     continue
             distance = optimizer._haversine_distance(current_location, location)
             score = base_score + min(distance * 1.5, 30.0) - travel * TRAVEL_TIME_SCORE_WEIGHT
@@ -451,7 +504,9 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
         raise HTTPException(status_code=400, detail='하루 재생성에서는 수정 대상 날짜의 고정 장소만 전달해야 합니다.')
 
     fixed_visits = [item for values in fixed_by_day.values() for item, _a, _d in values]
-    fixed_ids = [item.location.id for item in fixed_visits]
+    terminal = base.endLocation
+    if terminal is not None and any(_same_place(item.location, terminal) for item in fixed_visits):
+        raise HTTPException(status_code=409, detail="여행 종료 장소는 마지막 날의 최종 목적지로 고정됩니다.")
     fixed_groups = []
     for fixed in fixed_visits:
         group = next((items for items in fixed_groups if _same_place(items[0].location, fixed.location)), None)
@@ -485,7 +540,11 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
             result_days.append(day)
             retained_ids.update(item.location.id for item in day.schedule)
         elif day.day == request.regenerate_from_day:
-            prefix = [item for item in day.schedule if datetime.strptime(item.departure_time, '%H:%M').time() <= boundary_time]
+            prefix = [
+                item for item in day.schedule
+                if time.fromisoformat(item.departure_time) <= boundary_time
+                and not (day.day == len(current.days) and terminal is not None and _same_place(item.location, terminal))
+            ]
             result_days.append(DaySchedule(day=day.day, date=day.date, schedule=prefix))
             retained_ids.update(item.location.id for item in prefix)
         elif request.regenerate_scope.upper() == 'DAY':
@@ -508,6 +567,8 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
     scoped_candidates = [candidate for fixed in fixed_visits for candidate in fixed.nearby_candidates]
     pending_map = {}
     for loc in base.locations:
+        if terminal is not None and _same_place(loc, terminal):
+            continue
         if any(_same_place(loc, candidate) for candidate in scoped_candidates):
             continue
         if loc.id in request.excluded_location_ids or loc.id == base.startLocation.id:
@@ -521,6 +582,8 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
         pending_map[loc.id] = loc
     pending = list(pending_map.values())
     unavailable_locations = [base.startLocation, *retained_locations]
+    if terminal is not None:
+        unavailable_locations.append(terminal)
     unavailable_locations.extend(fixed.location for fixed in fixed_visits)
     excluded_ids = set(request.excluded_location_ids)
     try:
@@ -596,11 +659,17 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
                         continue
                     pending.append(candidate)
                     nearby_ids.add(candidate.id)
-            segment, _loc, _time, pending = await _fill_revision_window(
+            day_terminal = terminal if day_num == len(result_days) else None
+            segment, current_location, current_time, pending = await _fill_revision_window(
                 optimizer=optimizer, current_location=current_location, current_time=current_time,
                 window_end=end_dt, pending=pending, transport=transport, route_cache=route_cache,
+                terminal=day_terminal,
             )
             items.extend(segment)
+            if day_terminal is not None:
+                items.append(await _terminal_stop(
+                    current_location, day_terminal, current_time, end_dt, transport, optimizer, route_cache,
+                ))
             unavailable_locations.extend(item.location for item in items)
             pending = [loc for loc in pending if loc.id not in nearby_ids]
             items.sort(key=lambda item: item.arrival_time)
