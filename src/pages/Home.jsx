@@ -654,7 +654,7 @@ export default function Home({ onCreatePlan }) {
     }
 
     if (!arrivalPlace) {
-      alert("여행 시작 장소를 선택해주세요.")
+      alert("여행 시작 장소를 추천 목록에서 선택하거나 직접 입력해주세요.")
       return
     }
 
@@ -664,7 +664,7 @@ export default function Home({ onCreatePlan }) {
     }
 
     if (!departurePlace) {
-      alert("여행 종료 장소를 선택해주세요.")
+      alert("여행 종료 장소를 추천 목록에서 선택하거나 직접 입력해주세요.")
       return
     }
 
@@ -1216,7 +1216,7 @@ export default function Home({ onCreatePlan }) {
                     )}
                     <p className="mt-2 text-xs text-gray-400">
                       {arrivalSido && arrivalSigungu
-                        ? "장소명을 입력하고 검색 결과를 선택하면 시작 위치가 지도에 정확히 표시돼요."
+                        ? "추천 검색 결과를 선택하거나 장소명·주소를 직접 입력해도 돼요. 직접 입력한 위치도 지도에서 검색해요."
                         : "여행 지역을 선택하면 해당 지역의 교통 거점을 추천해요."}
                     </p>
 
@@ -1496,7 +1496,7 @@ export default function Home({ onCreatePlan }) {
                       </div>
                     )}
                     <p className="mt-2 text-xs text-gray-400">
-                      검색 결과를 선택하면 종료 위치가 지도에 표시돼요.
+                      추천 검색 결과를 선택하거나 장소명·주소를 직접 입력해도 돼요. 직접 입력한 위치도 지도에서 검색해요.
                     </p>
 
                   </div>

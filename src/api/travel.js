@@ -1,9 +1,22 @@
 
 const API_BASE_URL = "https://team-project-aitravel.onrender.com"
 
+async function fetchTravelApi(url, options) {
+  try {
+    return await fetch(url, options)
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(
+        "백엔드 서버에 연결하지 못했습니다. 인터넷 연결과 Render 서버 상태를 확인한 뒤 다시 시도해주세요."
+      )
+    }
+    throw error
+  }
+}
+
 async function getTravelData(endpoint, query) {
   const params = new URLSearchParams({ query: String(query || "").trim() })
-  const response = await fetch(`${API_BASE_URL}${endpoint}?${params}`)
+  const response = await fetchTravelApi(`${API_BASE_URL}${endpoint}?${params}`)
   if (!response.ok) {
     const errorText = await response.text()
     throw new Error(`${endpoint} 요청 실패 (${response.status}): ${errorText}`)
@@ -22,7 +35,7 @@ export function geocodeAddress(query) {
 }
 
 async function postTravelData(endpoint, travelData) {
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+  const response = await fetchTravelApi(`${API_BASE_URL}${endpoint}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
