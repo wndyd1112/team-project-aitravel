@@ -32,7 +32,6 @@ import {
   CheckCircle2,
   Circle,
   ArrowRight,
-  Route as RouteIcon,
 } from "lucide-react"
 
 const dayColors = [
@@ -643,7 +642,7 @@ export default function Result({
   const [activePlaceId, setActivePlaceId] = useState(null)
   const [showSaveNotice, setShowSaveNotice] = useState(false)
   const [activeRoute, setActiveRoute] = useState(null)
-  const [activeDayFlow, setActiveDayFlow] = useState(null)
+  const [routeMapStatus, setRouteMapStatus] = useState("idle")
 
   useEffect(() => {
     onPlanChange?.(plan)
@@ -674,19 +673,18 @@ export default function Result({
     setSelectedDayId(dayId)
   }
 
-  const handleOpenRoute = (day, dayIndex, fromPlace, toPlace) => {
+  const handleOpenRoute = (day, fromPlace, toPlace) => {
     setSelectedDayId(day.id)
     setActiveRoute({
       dayId: day.id,
       dayLabel: `DAY ${day.id} · ${getTravelDate(day)}`,
       fromPlace,
       toPlace,
+      routeData: toPlace.move || toPlace.route || toPlace.movement || null,
     })
-  }
-
-  const handleOpenDayFlow = (day, dayIndex) => {
-    setSelectedDayId(day.id)
-    setActiveDayFlow({ day, dayIndex })
+    window.setTimeout(() => {
+      document.getElementById("travel-map-section")?.scrollIntoView({ behavior: "smooth", block: "center" })
+    }, 0)
   }
 
   const [isEditing, setIsEditing] =
@@ -1136,7 +1134,7 @@ export default function Result({
         )}
 
         {/* 여행지 지도 */}
-<div className="mb-8 rounded-3xl bg-white p-6 shadow-sm">
+<div id="travel-map-section" className="mb-8 rounded-3xl bg-white p-6 shadow-sm">
 <div className="mb-4 flex flex-wrap gap-2" aria-label="지도에 표시할 날짜 선택">
   <button
     type="button"
@@ -1181,6 +1179,22 @@ export default function Result({
     </button>
   ))}
 </div>
+{activeRoute && (
+  <div className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-violet-200 bg-violet-50 p-4" role="status">
+    <div className="min-w-0 flex-1">
+      <p className="text-xs font-bold uppercase tracking-wide text-violet-700">{activeRoute.dayLabel} · 이동 경로</p>
+      <p className="mt-1 truncate text-sm font-semibold text-gray-900">{activeRoute.fromPlace.name} <ArrowRight size={14} className="mx-1 inline" /> {activeRoute.toPlace.name}</p>
+      <p className="mt-1 text-xs text-gray-600">
+        {routeMapStatus === "route" ? "백엔드 경로 좌표를 지도에 표시하고 있어요." : routeMapStatus === "approximate" ? "실제 도로 경로 좌표가 없어 출발·도착 위치를 점선으로 연결했어요." : routeMapStatus === "missing" ? "지도에 표시할 위치 좌표를 찾지 못했어요." : "지도에 경로를 표시하는 중이에요."}
+      </p>
+      {(() => {
+        const summary = summarizeRouteLegs(getRouteLegs(activeRoute.toPlace))
+        return <div className="mt-2 flex flex-wrap gap-2 text-xs font-semibold text-violet-800">{summary.modeLabel && <span>{summary.modeLabel}</span>}{summary.durationLabel && <span>{summary.durationLabel}</span>}{summary.distanceLabel && <span>{summary.distanceLabel}</span>}</div>
+      })()}
+    </div>
+    <button type="button" onClick={() => { setActiveRoute(null); setRouteMapStatus("idle") }} className="rounded-full p-2 text-gray-500 hover:bg-white" aria-label="경로 표시 닫기"><X size={18} /></button>
+  </div>
+)}
 <NaverMap
   destination={travelData?.destination || ""}
   startPlace={travelData?.startPlace || travelData?.arrivalPlace || ""}
@@ -1192,6 +1206,8 @@ export default function Result({
   categoryFilter={selectedCategory}
   selectedPlaceId={activePlaceId}
   onSelectPlace={handleMapSelectPlace}
+  selectedRoute={activeRoute}
+  onRouteStatus={setRouteMapStatus}
 />
 <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-gray-100 pt-4 text-xs text-gray-500">
   <span className="font-semibold text-gray-700">선택한 종류의 핀만 지도에 표시돼요</span>
@@ -1243,16 +1259,6 @@ export default function Result({
                         </h2>
                       </div>
 
-                      {day.places.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenDayFlow(day, dayIndex)}
-                          className="inline-flex items-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-700 transition hover:border-violet-300 hover:bg-violet-100 sm:px-4 sm:text-sm"
-                        >
-                          <RouteIcon size={16} />
-                          <span>하루 동선 보기</span>
-                        </button>
-                      )}
                     </div>
 
 
@@ -1282,7 +1288,7 @@ export default function Result({
                               return (
                                 <button
                                   type="button"
-                                  onClick={() => handleOpenRoute(day, dayIndex, place, nextPlace)}
+                                  onClick={() => handleOpenRoute(day, place, nextPlace)}
                                   className="group flex w-full items-center gap-3 px-4 py-1.5 text-left text-gray-500 hover:text-sky-700"
                                   aria-label={`${place.name}에서 ${nextPlace.name}까지 이동 정보 보기`}
                                 >
@@ -1380,104 +1386,6 @@ export default function Result({
 
       </div>
 
-
-      {activeDayFlow && (
-        <div
-          className="fixed inset-0 z-[65] flex items-end justify-center bg-slate-950/45 px-0 py-0 backdrop-blur-sm sm:items-center sm:px-4 sm:py-6"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setActiveDayFlow(null)
-          }}
-        >
-          <section role="dialog" aria-modal="true" aria-labelledby="day-flow-title" className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
-            <div className="mb-5 flex items-start justify-between gap-4">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wide text-violet-600">DAY {activeDayFlow.day.id} 동선 · {getTravelDate(activeDayFlow.day)}</p>
-                <h2 id="day-flow-title" className="mt-1 text-xl font-bold text-gray-900">하루 동선</h2>
-                <p className="mt-1 text-sm text-gray-500">AI가 만든 방문 순서입니다.</p>
-              </div>
-              <button type="button" onClick={() => setActiveDayFlow(null)} className="rounded-full p-2 text-gray-400 hover:bg-gray-100" aria-label="하루 동선 닫기"><X size={20} /></button>
-            </div>
-
-            <div className="space-y-0">
-              {activeDayFlow.day.places.map((place, index) => {
-                const nextPlace = activeDayFlow.day.places[index + 1]
-                const routeSummary = nextPlace ? summarizeRouteLegs(getRouteLegs(nextPlace)) : null
-                return <Fragment key={place.id}>
-                  <div className="flex items-center gap-3 rounded-2xl border border-gray-100 bg-white px-4 py-3">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">{index + 1}</span>
-                    <PlaceIcon category={place.category} name={place.name} size={17} className="shrink-0 text-sky-600" />
-                    <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-gray-900">{place.name}</p><p className="mt-0.5 text-xs text-gray-500">{place.time ? formatTime(place.time) : "시간 미정"}{getStayMinutes(place) ? ` · 체류 ${formatDuration(getStayMinutes(place))}` : ""}</p></div>
-                    {place.visited && <CheckCircle2 size={17} className="shrink-0 text-emerald-600" />}
-                  </div>
-                  {nextPlace && <div className="flex min-h-12 items-stretch gap-3 py-1.5">
-                    <span className="ml-[15px] border-l-2 border-dashed border-violet-200" />
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1 text-xs text-gray-500">
-                      {routeSummary.durationLabel || routeSummary.distanceLabel || routeSummary.modeLabel ? <>
-                        <span className="font-semibold text-violet-700">이동</span>
-                        {routeSummary.modeLabel && <span>{routeSummary.modeLabel}</span>}
-                        {routeSummary.durationLabel && <span>{routeSummary.durationLabel}</span>}
-                        {routeSummary.distanceLabel && <span>· {routeSummary.distanceLabel}</span>}
-                      </> : <span>이동 정보 없음</span>}
-                    </div>
-                  </div>}
-                </Fragment>
-              })}
-            </div>
-            <button type="button" onClick={() => setActiveDayFlow(null)} className="mt-5 w-full rounded-xl bg-slate-900 px-4 py-3 font-semibold text-white hover:bg-slate-800">닫기</button>
-          </section>
-        </div>
-      )}
-
-      {activeRoute && (
-        <div
-          className="fixed inset-0 z-[65] flex items-end justify-center bg-slate-950/45 px-0 py-0 backdrop-blur-sm sm:items-center sm:px-4 sm:py-6"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setActiveRoute(null)
-          }}
-        >
-          <section role="dialog" aria-modal="true" aria-labelledby="route-detail-title" className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
-            <div className="mb-5 flex items-start justify-between gap-4">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wide text-violet-600">{activeRoute.dayLabel} · 일정 이동</p>
-                <h2 id="route-detail-title" className="mt-1 text-xl font-bold text-gray-900">장소 간 이동 정보</h2>
-              </div>
-              <button type="button" onClick={() => setActiveRoute(null)} className="rounded-full p-2 text-gray-400 hover:bg-gray-100" aria-label="이동 정보 닫기"><X size={20} /></button>
-            </div>
-
-            <div className="mb-5 flex items-center gap-3 rounded-2xl bg-gray-50 p-4">
-              <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-gray-900">{activeRoute.fromPlace.name}</p><p className="mt-1 text-xs text-gray-400">출발</p></div>
-              <ArrowRight size={18} className="shrink-0 text-gray-400" />
-              <div className="min-w-0 flex-1 text-right"><p className="truncate text-sm font-semibold text-gray-900">{activeRoute.toPlace.name}</p><p className="mt-1 text-xs text-gray-400">도착</p></div>
-            </div>
-
-            {(() => {
-              const legs = getRouteLegs(activeRoute.toPlace)
-              if (legs.length === 0) {
-                return <p className="rounded-2xl bg-amber-50 p-4 text-sm leading-6 text-amber-800">이 장소에 연결된 경로 단계가 없어요. 백엔드 응답의 경로 배열을 확인해주세요.</p>
-              }
-
-              const routeSummary = summarizeRouteLegs(legs)
-
-              return <>
-                <div className="mb-3 flex flex-wrap gap-2">
-                  {routeSummary.modeLabel && <span className="rounded-full bg-sky-50 px-3 py-1.5 text-sm font-semibold text-sky-700">{routeSummary.modeLabel}</span>}
-                  {routeSummary.durationLabel && <span className="rounded-full bg-violet-50 px-3 py-1.5 text-sm font-semibold text-violet-700">{routeSummary.durationLabel}</span>}
-                  {routeSummary.distanceLabel && <span className="rounded-full bg-gray-100 px-3 py-1.5 text-sm font-semibold text-gray-700">{routeSummary.distanceLabel}</span>}
-                </div>
-                <ol className="space-y-2 rounded-2xl bg-gray-50 p-4">
-                  {legs.map((leg, index) => <li key={`${leg.instruction || "route-step"}-${index}`} className="flex gap-3 text-sm leading-6 text-gray-700">
-                    <span className="shrink-0 font-semibold text-sky-700">{index + 1}</span>
-                    <span className="min-w-0 flex-1">{leg.instruction || leg.direction || leg.line_name || leg.lineName || "이동 구간"}</span>
-                    {(leg.duration_minutes ?? leg.durationMinutes) != null && <span className="shrink-0 text-xs text-gray-500">{formatDuration(leg.duration_minutes ?? leg.durationMinutes)}</span>}
-                  </li>)}
-                </ol>
-              </>
-            })()}
-
-            <button type="button" onClick={() => setActiveRoute(null)} className="mt-5 w-full rounded-xl bg-slate-900 px-4 py-3 font-semibold text-white hover:bg-slate-800">닫기</button>
-          </section>
-        </div>
-      )}
 
       {/* ================================== */}
       {/* 수정 방식 선택 모달 */}

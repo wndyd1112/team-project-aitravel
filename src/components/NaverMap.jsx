@@ -35,6 +35,62 @@ const getCoordinates = (place) => {
   return null
 }
 
+const toLatLngPair = (point) => {
+  if (Array.isArray(point) && point.length >= 2) {
+    const first = Number(point[0])
+    const second = Number(point[1])
+    if (Number.isFinite(first) && Number.isFinite(second)) return [second, first]
+  }
+  if (!point || typeof point !== "object") return null
+  const lat = point.latitude ?? point.lat
+  const lng = point.longitude ?? point.lng ?? point.lon
+  if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) return [Number(lat), Number(lng)]
+  // GeoJSON/Naver route points commonly use x=longitude and y=latitude.
+  if (Number.isFinite(Number(point.x)) && Number.isFinite(Number(point.y))) return [Number(point.y), Number(point.x)]
+  return null
+}
+
+const findRouteGeometry = (value) => {
+  const visited = new Set()
+  const walk = (item, depth = 0) => {
+    if (!item || typeof item !== "object" || depth > 7 || visited.has(item)) return null
+    visited.add(item)
+    if (Array.isArray(item)) {
+      const points = item.map(toLatLngPair)
+      if (points.length >= 2 && points.every(Boolean)) return points
+      for (const child of item) {
+        const found = walk(child, depth + 1)
+        if (found) return found
+      }
+      return null
+    }
+    const direct = toLatLngPair(item)
+    if (direct) return null
+    for (const [key, child] of Object.entries(item)) {
+      if (/path|coordinate|geometry|point|polyline|vertex|route/i.test(key)) {
+        const found = walk(child, depth + 1)
+        if (found) return found
+      }
+    }
+    return null
+  }
+  const geometry = walk(value)
+  if (geometry?.length >= 2) return geometry
+
+  // Some routing responses provide step endpoints instead of a route geometry.
+  const legs = []
+  const collectLegs = (item, depth = 0) => {
+    if (!item || typeof item !== "object" || depth > 7) return
+    if (Array.isArray(item)) return item.forEach((child) => collectLegs(child, depth + 1))
+    const start = toLatLngPair({ latitude: item.start_latitude ?? item.startLatitude, longitude: item.start_longitude ?? item.startLongitude })
+    const end = toLatLngPair({ latitude: item.end_latitude ?? item.endLatitude, longitude: item.end_longitude ?? item.endLongitude })
+    if (start && end) legs.push(start, end)
+    Object.values(item).forEach((child) => collectLegs(child, depth + 1))
+  }
+  collectLegs(value)
+  return legs.length >= 2 ? legs : null
+}
+
 const getPlaceSearchQuery = (place) => {
   const location = place?.location
   const locationText = typeof location === "string"
@@ -57,17 +113,22 @@ export default function NaverMap({
   categoryFilter = "all",
   selectedPlaceId = null,
   onSelectPlace,
+  selectedRoute = null,
+  onRouteStatus,
 }) {
   const mapElement = useRef(null)
   const mapRef = useRef(null)
   const destinationMarkerRef = useRef(null)
   const itineraryMarkersRef = useRef([])
   const routeMarkersRef = useRef([])
+  const routePolylineRef = useRef(null)
+  const onRouteStatusRef = useRef(onRouteStatus)
   const onSelectPlaceRef = useRef(onSelectPlace)
   const selectedPlaceIdRef = useRef(selectedPlaceId)
   const hasUserChangedDayRef = useRef(false)
   const previousDayIdRef = useRef(selectedDayId)
   useEffect(() => { onSelectPlaceRef.current = onSelectPlace }, [onSelectPlace])
+  useEffect(() => { onRouteStatusRef.current = onRouteStatus }, [onRouteStatus])
   useEffect(() => { selectedPlaceIdRef.current = selectedPlaceId }, [selectedPlaceId])
   useEffect(() => {
     if (previousDayIdRef.current !== selectedDayId) {
@@ -320,6 +381,94 @@ export default function NaverMap({
       }
     })
   }, [categoryFilter, selectedPlaceId, selectedDayId])
+
+  useEffect(() => {
+    const map = mapRef.current
+    const maps = window.naver?.maps
+    if (routePolylineRef.current) {
+      routePolylineRef.current.setMap(null)
+      routePolylineRef.current = null
+    }
+    if (!selectedRoute || !map || !maps) {
+      onRouteStatusRef.current?.("idle")
+      return undefined
+    }
+    let cancelled = false
+    onRouteStatusRef.current?.("loading")
+
+    const boundsFor = (positions) => {
+      const bounds = new maps.LatLngBounds()
+      positions.forEach((position) => bounds.extend(position))
+      if (positions.length === 1) {
+        map.setCenter(positions[0])
+        map.setZoom(15)
+      } else {
+        map.fitBounds(bounds, { top: 70, right: 70, bottom: 70, left: 70 })
+      }
+    }
+    const draw = (coords, exact) => {
+      if (cancelled || !map) return
+      const positions = coords.map(([lat, lng]) => new maps.LatLng(lat, lng))
+      routePolylineRef.current = new maps.Polyline({
+        map,
+        path: positions,
+        strokeColor: "#7c3aed",
+        strokeWeight: 6,
+        strokeOpacity: 0.9,
+        strokeStyle: exact ? "solid" : "shortdash",
+        strokeLineCap: "round",
+        strokeLineJoin: "round",
+        zIndex: 500,
+      })
+      boundsFor(positions)
+      onRouteStatusRef.current?.(exact ? "route" : "approximate")
+    }
+    const routeGeometry = findRouteGeometry(selectedRoute.routeData)
+      || findRouteGeometry(selectedRoute.toPlace)
+    if (routeGeometry?.length >= 2) {
+      draw(routeGeometry, true)
+      return () => { cancelled = true }
+    }
+
+    const getMarkerPosition = (place) => {
+      const marker = itineraryMarkersRef.current.find(({ placeId }) => String(placeId) === String(place?.id))?.marker
+      const position = marker?.getPosition?.()
+      return position ? [position.lat(), position.lng()] : null
+    }
+    const resolveCoordinate = async (place) => {
+      const direct = getCoordinates(place)
+      if (direct) return direct
+      const markerPosition = getMarkerPosition(place)
+      if (markerPosition) return markerPosition
+      const query = getPlaceSearchQuery(place)
+      if (!query) return null
+      try {
+        const matches = await searchPlaces(query)
+        const match = Array.isArray(matches) ? matches[0] : null
+        if (match && Number.isFinite(Number(match.latitude)) && Number.isFinite(Number(match.longitude))) return [Number(match.latitude), Number(match.longitude)]
+        const addresses = await geocodeAddress(query)
+        const address = Array.isArray(addresses) ? addresses[0] : null
+        if (address && Number.isFinite(Number(address.latitude)) && Number.isFinite(Number(address.longitude))) return [Number(address.latitude), Number(address.longitude)]
+      } catch (error) {
+        console.warn(`경로 좌표 API 조회 실패: ${query}`, error)
+      }
+      if (!maps.Service) return null
+      return new Promise((resolve) => maps.Service.geocode({ query }, (status, response) => {
+        const result = status === maps.Service.Status.OK ? response?.v2?.addresses?.[0] : null
+        resolve(result ? [Number(result.y), Number(result.x)] : null)
+      }))
+    }
+
+    Promise.all([
+      resolveCoordinate(selectedRoute.fromPlace),
+      resolveCoordinate(selectedRoute.toPlace),
+    ]).then(([start, end]) => {
+      if (cancelled) return
+      if (start && end) draw([start, end], false)
+      else onRouteStatusRef.current?.("missing")
+    })
+    return () => { cancelled = true }
+  }, [selectedRoute, plan, selectedDayId, categoryFilter])
 
 
 
