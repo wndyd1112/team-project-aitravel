@@ -11,7 +11,19 @@ const SAVED_TRIP_KEY = "ai-travel-optimizer:saved-trip"
 const readSavedTrip = () => {
   try {
     const savedTrip = JSON.parse(localStorage.getItem(SAVED_TRIP_KEY) || "null")
-    return savedTrip?.travelData ? savedTrip : null
+    if (!savedTrip?.travelData) return null
+
+    // 이전 결과 화면에서 예시 일정에 사용하던 ID는 재개 시 복원하지 않습니다.
+    const hasLegacySamplePlan = Array.isArray(savedTrip.plan) && savedTrip.plan.some((day) =>
+      Array.isArray(day.places) && day.places.some((place) => /^place-\d+$/.test(String(place.id)))
+    )
+    if (hasLegacySamplePlan) {
+      const migratedTrip = { ...savedTrip, plan: null }
+      localStorage.setItem(SAVED_TRIP_KEY, JSON.stringify(migratedTrip))
+      return migratedTrip
+    }
+
+    return savedTrip
   } catch {
     return null
   }

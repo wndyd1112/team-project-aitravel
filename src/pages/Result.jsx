@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from "react"
 import NaverMap from "../components/NaverMap"
-import PlaceIcon, { getPlaceIconKey } from "../components/PlaceIcon"
+import PlaceIcon from "../components/PlaceIcon"
 import { geocodeAddress, searchPlaces } from "../api/travel"
 import {
   DndContext,
@@ -31,17 +31,9 @@ import {
   Pencil,
   CheckCircle2,
   Circle,
-  Footprints,
-  Bus,
-  Car,
   ArrowRight,
   Route as RouteIcon,
 } from "lucide-react"
-
-
-// ------------------------------------
-// 샘플 여행 일정
-// ------------------------------------
 
 const dayColors = [
   { main: "#0284c7", soft: "#e0f2fe", text: "#0369a1" },
@@ -51,194 +43,82 @@ const dayColors = [
   { main: "#4f46e5", soft: "#e0e7ff", text: "#4338ca" },
 ]
 
-const routeModeInfo = {
-  transit: { label: "대중교통", Icon: Bus, color: "#7c3aed" },
-  walk: { label: "도보", Icon: Footprints, color: "#0284c7" },
-  taxi: { label: "택시", Icon: Car, color: "#f97316" },
+const getArrayFrom = (value, keys) => {
+  if (!value || typeof value !== "object") return null
+  for (const key of keys) {
+    if (Array.isArray(value[key])) return value[key]
+  }
+  return null
 }
 
-const getSampleRouteOptions = (fromPlace, toPlace) => {
-  const fromLat = Number(fromPlace.latitude ?? fromPlace.lat)
-  const fromLng = Number(fromPlace.longitude ?? fromPlace.lng)
-  const toLat = Number(toPlace.latitude ?? toPlace.lat)
-  const toLng = Number(toPlace.longitude ?? toPlace.lng)
-  const hasCoordinates = [fromLat, fromLng, toLat, toLng].every(Number.isFinite)
-  let directDistanceKm = 2.5
+const getDayPlaces = (day) => getArrayFrom(day, ["places", "locations", "activities", "stops", "schedule", "items"])
 
-  if (hasCoordinates) {
-    const toRadians = (degrees) => degrees * Math.PI / 180
-    const latDifference = toRadians(toLat - fromLat)
-    const lngDifference = toRadians(toLng - fromLng)
-    const haversine = Math.sin(latDifference / 2) ** 2
-      + Math.cos(toRadians(fromLat)) * Math.cos(toRadians(toLat))
-      * Math.sin(lngDifference / 2) ** 2
-    directDistanceKm = 6371 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine))
-  }
-
-  const makeOption = (mode, multiplier, speedMinutes, extraMinutes) => {
-    const distanceKm = directDistanceKm * multiplier
-    const minutes = Math.max(5, Math.round(distanceKm * speedMinutes + extraMinutes))
-    return { mode, distanceKm, minutes }
-  }
-
-  return {
-    transit: makeOption("transit", 1.4, 3.5, 13),
-    walk: makeOption("walk", 1.2, 14, 1),
-    taxi: makeOption("taxi", 1.3, 2.8, 7),
-  }
+const normalizeCategory = (category = "") => {
+  const value = String(category).toLowerCase()
+  if (/카페|coffee|cafe|dessert/.test(value)) return "카페"
+  if (/맛집|음식|식당|food|restaurant/.test(value)) return "맛집"
+  if (/자연|공원|nature|park|beach/.test(value)) return "자연"
+  if (/관광|문화|attraction|landmark|museum/.test(value)) return "관광"
+  return category || "기타"
 }
 
-const formatDistance = (distanceKm) => distanceKm < 1
-  ? `${Math.max(50, Math.round(distanceKm * 1000 / 10) * 10)}m`
-  : `${distanceKm.toFixed(1)}km`
+const normalizeAIPlan = (response) => {
+  let value = response
+  if (typeof value === "string") {
+    try { value = JSON.parse(value) } catch { return [] }
+  }
+  if (!value) return []
 
-const getSampleRouteSteps = (mode, fromPlace, toPlace, minutes) => {
-  if (mode === "transit") {
-    return [
-      { title: `${fromPlace.name}에서 정류장까지`, description: "도보 약 4분", icon: Footprints },
-      { title: "버스 또는 지하철 탑승 (예시)", description: `이동 약 ${Math.max(5, minutes - 9)}분 · 환승 정보는 API 연동 후 표시`, icon: Bus },
-      { title: `${toPlace.name}까지 이동`, description: "도보 약 5분", icon: Footprints },
-    ]
+  const wrappers = ["itinerary", "itineraries", "days", "dayPlans", "day_plans", "dailyPlans", "daily_plans", "plan", "tripPlan", "trip_plan", "schedule", "recommendedSchedule", "recommended_schedule", "recommendations", "data", "result", "trip"]
+  let entries = Array.isArray(value) ? value : getArrayFrom(value, wrappers)
+  if (!entries && value && typeof value === "object") {
+    for (const key of wrappers) {
+      if (value[key] && typeof value[key] === "object") {
+        entries = getArrayFrom(value[key], wrappers) || (Array.isArray(value[key]) ? value[key] : null)
+        if (entries) break
+      }
+    }
   }
-  if (mode === "walk") {
-    return [{ title: `${fromPlace.name}에서 ${toPlace.name}까지`, description: `도보 약 ${minutes}분`, icon: Footprints }]
+  if (!Array.isArray(entries)) return []
+
+  const dayEntries = entries.filter((entry) => getDayPlaces(entry))
+  if (dayEntries.length > 0) {
+    return dayEntries.map((day, dayIndex) => ({
+      id: dayIndex + 1,
+      date: day.date || day.dayDate || day.day_date || "",
+      places: getDayPlaces(day).map((item, placeIndex) => {
+        const place = typeof item === "string" ? { name: item } : (item.place && typeof item.place === "object" ? { ...item, ...item.place } : item)
+        const name = place.name || place.placeName || place.place_name || place.title || "장소명 없음"
+        const start = place.time || place.visitTime || place.visit_time || place.startTime || place.start_time || ""
+        return {
+          ...place,
+          id: place.id || `day-${dayIndex + 1}-place-${placeIndex + 1}`,
+          name,
+          time: String(start).slice(0, 5),
+          description: place.description || place.reason || place.desc || "",
+          category: normalizeCategory(place.category || place.type || place.kind || ""),
+          latitude: place.latitude ?? place.lat ?? place.coordinates?.lat ?? place.coordinates?.latitude,
+          longitude: place.longitude ?? place.lng ?? place.coordinates?.lng ?? place.coordinates?.longitude,
+          address: place.address || place.locationAddress || place.location_address || "",
+        }
+      }),
+    }))
   }
-  return [
-    { title: `${fromPlace.name}에서 택시 탑승`, description: "승차 위치는 경로 API 연결 후 안내", icon: Car },
-    { title: `${toPlace.name} 도착`, description: `차량 이동 약 ${minutes}분`, icon: MapPin },
-  ]
+
+  const namedPlaces = entries.filter((entry) => entry && typeof entry === "object" && (entry.name || entry.placeName || entry.place_name || entry.title))
+  if (namedPlaces.length === 0) return []
+  const grouped = new Map()
+  namedPlaces.forEach((place) => {
+    const dayNumber = Number(place.day ?? place.dayNumber ?? place.day_number ?? 1) || 1
+    if (!grouped.has(dayNumber)) grouped.set(dayNumber, [])
+    grouped.get(dayNumber).push(place)
+  })
+  return [...grouped.entries()].sort(([a], [b]) => a - b).map(([dayNumber, places]) => ({
+    id: dayNumber,
+    date: "",
+    places: normalizeAIPlan([{ places }])[0]?.places || [],
+  }))
 }
-
-const samplePlan = [
-  {
-    id: 1,
-    date: "10월 3일",
-    places: [
-      {
-        id: "place-1",
-        latitude: 35.1586,
-        longitude: 129.1702,
-        time: "09:00",
-        name: "부산 카페거리",
-        description: "분위기 좋은 카페에서 여유롭게 아침을 시작해보세요.",
-        category: "카페",
-        icon: Coffee,
-      },
-      {
-        id: "place-2",
-        latitude: 35.1587,
-        longitude: 129.1604,
-        time: "11:00",
-        name: "해운대 해수욕장",
-        description: "부산을 대표하는 해변에서 바다를 즐겨보세요.",
-        category: "관광",
-        icon: Landmark,
-      },
-      {
-        id: "place-3",
-        latitude: 35.1593,
-        longitude: 129.1625,
-        time: "13:00",
-        name: "해운대 맛집",
-        description: "부산의 대표적인 음식과 맛집을 즐겨보세요.",
-        category: "맛집",
-        icon: Utensils,
-      },
-      {
-        id: "place-4",
-        latitude: 35.1532,
-        longitude: 129.1526,
-        time: "15:30",
-        name: "동백섬",
-        description: "해운대 주변의 아름다운 자연을 감상해보세요.",
-        category: "자연",
-        icon: Trees,
-      },
-    ],
-  },
-  {
-    id: 2,
-    date: "10월 4일",
-    places: [
-      {
-        id: "place-5",
-        latitude: 35.0976,
-        longitude: 129.0109,
-        time: "09:00",
-        name: "감천문화마을",
-        description: "알록달록한 골목길과 예쁜 풍경을 만나보세요.",
-        category: "관광",
-        icon: Landmark,
-      },
-      {
-        id: "place-6",
-        latitude: 35.0988,
-        longitude: 129.0307,
-        time: "12:00",
-        name: "남포동 맛집",
-        description: "남포동에서 부산의 다양한 음식을 즐겨보세요.",
-        category: "맛집",
-        icon: Utensils,
-      },
-      {
-        id: "place-7",
-        latitude: 35.0982,
-        longitude: 129.0276,
-        time: "14:00",
-        name: "BIFF 광장",
-        description: "부산의 대표적인 번화가를 둘러보세요.",
-        category: "관광",
-        icon: Landmark,
-      },
-      {
-        id: "place-8",
-        latitude: 35.1011,
-        longitude: 129.0321,
-        time: "17:00",
-        name: "용두산공원",
-        description: "부산 시내를 한눈에 볼 수 있는 공원입니다.",
-        category: "자연",
-        icon: Trees,
-      },
-    ],
-  },
-  {
-    id: 3,
-    date: "10월 5일",
-    places: [
-      {
-        id: "place-9",
-        latitude: 35.1534,
-        longitude: 129.1183,
-        time: "09:00",
-        name: "광안리 카페",
-        description: "광안대교를 바라보며 커피를 즐겨보세요.",
-        category: "카페",
-        icon: Coffee,
-      },
-      {
-        id: "place-10",
-        latitude: 35.1532,
-        longitude: 129.1187,
-        time: "11:30",
-        name: "광안리 해변",
-        description: "광안리 해변을 산책하며 바다를 즐겨보세요.",
-        category: "자연",
-        icon: Trees,
-      },
-      {
-        id: "place-11",
-        latitude: 35.154,
-        longitude: 129.1202,
-        time: "13:00",
-        name: "부산 대표 맛집",
-        description: "부산 여행의 마지막 식사를 즐겨보세요.",
-        category: "맛집",
-        icon: Utensils,
-      },
-    ],
-  },
-]
 
 
 // ------------------------------------
@@ -286,80 +166,14 @@ const getDisplayHour = (time) => {
 // ------------------------------------
 
 const getPlaceDetail = (place) => {
-  const details = {
-    감천문화마을: {
-      address: "부산 사하구 감천동",
-      rating: "4.5",
-      stay: "1시간 30분",
-      hours: "09:00 ~ 18:00",
-      description:
-        "알록달록한 집들이 모여 있는 부산의 대표적인 관광 명소입니다.",
-    },
-
-    "해운대 해수욕장": {
-      address: "부산 해운대구 해운대해변로",
-      rating: "4.6",
-      stay: "2시간",
-      hours: "상시 이용",
-      description:
-        "부산을 대표하는 해수욕장으로 바다와 주변 관광지를 함께 즐길 수 있습니다.",
-    },
-
-    동백섬: {
-      address: "부산 해운대구 동백로",
-      rating: "4.5",
-      stay: "1시간",
-      hours: "상시 이용",
-      description:
-        "해운대 해변과 연결된 아름다운 자연 명소입니다.",
-    },
-
-    남포동: {
-      address: "부산 중구 남포동",
-      rating: "4.4",
-      stay: "1시간 30분",
-      hours: "매장별 상이",
-      description:
-        "맛집과 쇼핑, 다양한 볼거리가 모여 있는 부산의 대표적인 번화가입니다.",
-    },
-
-    "BIFF 광장": {
-      address: "부산 중구 비프광장로",
-      rating: "4.3",
-      stay: "1시간",
-      hours: "상시 이용",
-      description:
-        "부산 국제영화제의 중심지로 다양한 먹거리와 볼거리를 즐길 수 있습니다.",
-    },
-
-    용두산공원: {
-      address: "부산 중구 용두산길",
-      rating: "4.5",
-      stay: "1시간",
-      hours: "상시 이용",
-      description:
-        "부산타워와 아름다운 전망을 볼 수 있는 부산의 대표적인 공원입니다.",
-    },
-
-    "광안리 해변": {
-      address: "부산 수영구 광안해변로",
-      rating: "4.6",
-      stay: "1시간 30분",
-      hours: "상시 이용",
-      description:
-        "광안대교의 아름다운 야경으로 유명한 부산의 대표적인 해변입니다.",
-    },
+  const stayMinutes = Number(place.visit_duration ?? place.visitDuration ?? place.stayMinutes)
+  return {
+    address: place.address || place.roadAddress || place.locationAddress || "주소 정보가 없습니다.",
+    rating: place.rating ?? place.score ?? null,
+    stay: place.stay || place.duration || (Number.isFinite(stayMinutes) && stayMinutes > 0 ? `${stayMinutes}분` : "체류시간 정보가 없습니다."),
+    hours: place.hours || place.openingHours || place.opening_hours || "운영시간 정보가 없습니다.",
+    description: place.description || place.reason || place.desc || "설명 정보가 없습니다.",
   }
-
-  return (
-    details[place.name] || {
-      address: "부산광역시",
-      rating: "4.3",
-      stay: "1시간",
-      hours: "매장별 상이",
-      description: "여행 일정에 포함된 추천 장소입니다.",
-    }
-  )
 }
 
 
@@ -689,12 +503,15 @@ export default function Result({
   onBack,
   onSave,
 }) {
-  const [plan, setPlan] = useState(() => Array.isArray(initialPlan) ? initialPlan : samplePlan)
+  const [plan, setPlan] = useState(() => (
+    Array.isArray(initialPlan) && initialPlan.length > 0
+      ? initialPlan
+      : normalizeAIPlan(travelData?.result)
+  ))
   const [selectedDayId, setSelectedDayId] = useState("all")
   const [selectedCategory, setSelectedCategory] = useState("all")
   const [activePlaceId, setActivePlaceId] = useState(null)
   const [showSaveNotice, setShowSaveNotice] = useState(false)
-  const [routeModeByLeg, setRouteModeByLeg] = useState({})
   const [activeRoute, setActiveRoute] = useState(null)
   const [activeDayFlow, setActiveDayFlow] = useState(null)
 
@@ -728,32 +545,13 @@ export default function Result({
   }
 
   const handleOpenRoute = (day, dayIndex, fromPlace, toPlace) => {
-    const routeId = `${fromPlace.id}->${toPlace.id}`
-    const mode = routeModeByLeg[routeId] || "transit"
     setSelectedDayId(day.id)
     setActiveRoute({
-      routeId,
       dayId: day.id,
       dayLabel: `DAY ${dayIndex + 1} · ${getTravelDate(day)}`,
       fromPlace,
       toPlace,
-      mode,
-      option: getSampleRouteOptions(fromPlace, toPlace)[mode],
     })
-  }
-
-  const handleSetLegMode = (routeId, mode) => {
-    setRouteModeByLeg((current) => ({ ...current, [routeId]: mode }))
-    setActiveRoute((current) => current?.routeId === routeId ? {
-      ...current,
-      mode,
-      option: getSampleRouteOptions(current.fromPlace, current.toPlace)[mode],
-    } : current)
-  }
-
-  const handleSelectRouteMode = (mode) => {
-    if (!activeRoute) return
-    handleSetLegMode(activeRoute.routeId, mode)
   }
 
   const handleOpenDayFlow = (day, dayIndex) => {
@@ -1179,14 +977,11 @@ export default function Result({
           </div>
 
           <h1 className="text-3xl font-bold text-gray-900">
-            {travelData?.destination ||
-              "부산"}{" "}
-            여행 일정
+            {travelData?.destination ? `${travelData.destination} 여행 일정` : "여행 일정"}
           </h1>
 
           <p className="mt-2 text-gray-500">
-            AI가 추천한 여행 일정을 확인하고
-            원하는 대로 수정해보세요.
+            {plan.length > 0 ? "AI가 추천한 여행 일정을 확인하고 원하는 대로 수정해보세요." : "여행 계획 생성 결과를 확인할 수 있습니다."}
           </p>
         </div>
 
@@ -1194,6 +989,21 @@ export default function Result({
         {/* -------------------------------- */}
         {/* 여행 일정 */}
         {/* -------------------------------- */}
+
+        {plan.length === 0 && (
+          <section className="mb-8 rounded-3xl border border-amber-200 bg-amber-50 p-6 text-amber-950" role="status">
+            <h2 className="text-lg font-bold">AI 일정 결과를 표시할 수 없어요</h2>
+            <p className="mt-2 text-sm leading-6">
+              예시 일정은 표시하지 않습니다. 백엔드 응답에 일정 데이터가 있는지, 응답 구조가 화면에서 읽을 수 있는 형식인지 확인해주세요.
+            </p>
+            <details className="mt-4 rounded-2xl bg-white/80 p-4">
+              <summary className="cursor-pointer text-sm font-semibold">백엔드 응답 확인</summary>
+              <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-all text-xs leading-5 text-gray-700">
+                {JSON.stringify(travelData?.result ?? null, null, 2)}
+              </pre>
+            </details>
+          </section>
+        )}
 
         {/* 여행지 지도 */}
 <div className="mb-8 rounded-3xl bg-white p-6 shadow-sm">
@@ -1262,7 +1072,7 @@ export default function Result({
 </div>
 </div>
 
-        <DndContext
+        {plan.length > 0 && <DndContext
           collisionDetection={closestCenter}
           onDragEnd={handleDragEnd}
         >
@@ -1337,25 +1147,15 @@ export default function Result({
                             />
                             {!isEditing && placeIndex < day.places.length - 1 && (() => {
                               const nextPlace = day.places[placeIndex + 1]
-                              const routeId = `${place.id}->${nextPlace.id}`
-                              const mode = routeModeByLeg[routeId] || "transit"
-                              const route = getSampleRouteOptions(place, nextPlace)[mode]
-                              const Icon = routeModeInfo[mode].Icon
                               return (
                                 <button
                                   type="button"
                                   onClick={() => handleOpenRoute(day, dayIndex, place, nextPlace)}
-                                  className="group flex w-full items-center gap-3 px-4 py-1.5 text-left"
+                                  className="group flex w-full items-center gap-3 px-4 py-1.5 text-left text-gray-500 hover:text-sky-700"
                                   aria-label={`${place.name}에서 ${nextPlace.name}까지 이동 정보 보기`}
                                 >
-                                  <span className="ml-[9px] h-5 border-l-2 border-dashed border-sky-200" />
-                                  <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-700 group-hover:bg-violet-100">
-                                    <Icon size={14} />{routeModeInfo[mode].label}
-                                  </span>
-                                  <span className="text-xs text-gray-500">약 {route.minutes}분 · {formatDistance(route.distanceKm)}</span>
-                                  <span className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-sky-600">
-                                    상세 <ArrowRight size={13} />
-                                  </span>
+                                  <span className="ml-[9px] h-5 border-l-2 border-dashed border-gray-200" />
+                                  <span className="inline-flex items-center gap-1 text-xs font-medium">이동 정보 <ArrowRight size={13} /></span>
                                 </button>
                               )
                             })()}
@@ -1391,7 +1191,7 @@ export default function Result({
 
           </div>
 
-        </DndContext>
+        </DndContext>}
 
 
         {/* -------------------------------- */}
@@ -1461,76 +1261,21 @@ export default function Result({
               <div>
                 <p className="text-xs font-bold uppercase tracking-wide text-violet-600">DAY {activeDayFlow.dayIndex + 1} 동선 · {getTravelDate(activeDayFlow.day)}</p>
                 <h2 id="day-flow-title" className="mt-1 text-xl font-bold text-gray-900">하루 동선</h2>
-                <p className="mt-1 text-sm text-gray-500">방문 순서와 장소 사이 이동 정보를 확인하고 수단을 바꿀 수 있어요.</p>
+                <p className="mt-1 text-sm text-gray-500">AI가 만든 방문 순서입니다.</p>
               </div>
               <button type="button" onClick={() => setActiveDayFlow(null)} className="rounded-full p-2 text-gray-400 hover:bg-gray-100" aria-label="하루 동선 닫기"><X size={20} /></button>
             </div>
 
-            {(() => {
-              const places = activeDayFlow.day.places
-              const legs = places.slice(0, -1).map((fromPlace, index) => {
-                const toPlace = places[index + 1]
-                const routeId = `${fromPlace.id}->${toPlace.id}`
-                const mode = routeModeByLeg[routeId] || "transit"
-                return { fromPlace, toPlace, routeId, mode, option: getSampleRouteOptions(fromPlace, toPlace)[mode] }
-              })
-              const totalMinutes = legs.reduce((sum, leg) => sum + leg.option.minutes, 0)
-              const totalDistance = legs.reduce((sum, leg) => sum + leg.option.distanceKm, 0)
-
-              return (
-                <>
-                  <div className="mb-5 grid grid-cols-2 gap-3">
-                    <div className="rounded-2xl bg-violet-50 p-4"><p className="text-xs font-medium text-violet-600">총 이동 시간</p><p className="mt-1 text-xl font-bold text-violet-900">약 {totalMinutes}분</p></div>
-                    <div className="rounded-2xl bg-sky-50 p-4"><p className="text-xs font-medium text-sky-600">총 이동 거리</p><p className="mt-1 text-xl font-bold text-sky-900">{formatDistance(totalDistance)}</p></div>
-                  </div>
-
-                  <div className="space-y-1">
-                    {places.map((place, index) => {
-                      const leg = legs[index]
-                      return (
-                        <Fragment key={place.id}>
-                          <div className="flex items-center gap-3 rounded-2xl border border-gray-100 bg-white px-4 py-3">
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">{index + 1}</span>
-                            <PlaceIcon category={place.category} name={place.name} size={17} className="shrink-0 text-sky-600" />
-                            <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-gray-900">{place.name}</p><p className="mt-0.5 text-xs text-gray-500">{place.time || "시간 미정"}</p></div>
-                            {place.visited && <CheckCircle2 size={17} className="shrink-0 text-emerald-600" />}
-                          </div>
-                          {leg && (
-                            <div className="ml-7 border-l-2 border-dashed border-violet-200 py-2 pl-4">
-                              <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-gray-500">
-                                <span>약 {leg.option.minutes}분 · {formatDistance(leg.option.distanceKm)}</span>
-                                <span className="text-gray-300">·</span>
-                                <span>{routeModeInfo[leg.mode].label}</span>
-                              </div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {Object.entries(routeModeInfo).map(([mode, info]) => {
-                                  const Icon = info.Icon
-                                  const selected = leg.mode === mode
-                                  return (
-                                    <button
-                                      key={mode}
-                                      type="button"
-                                      onClick={() => handleSetLegMode(leg.routeId, mode)}
-                                      aria-label={`${leg.fromPlace.name}에서 ${leg.toPlace.name}까지 ${info.label} 선택`}
-                                      aria-pressed={selected}
-                                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${selected ? "border-violet-300 bg-violet-100 text-violet-800" : "border-gray-200 bg-white text-gray-500 hover:bg-gray-50"}`}
-                                    ><Icon size={13} style={selected ? { color: info.color } : undefined} />{info.label}</button>
-                                  )
-                                })}
-                              </div>
-                            </div>
-                          )}
-                        </Fragment>
-                      )
-                    })}
-                  </div>
-
-                  {legs.length === 0 && <p className="rounded-xl bg-gray-50 p-4 text-center text-sm text-gray-500">이 날짜에는 이동 구간이 없습니다.</p>}
-                </>
-              )
-            })()}
-
-            <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800">화면 흐름 확인용 예시 정보입니다. 실제 이동 시간·거리·대중교통 경로는 API 연결 후 제공되며, 현재 값은 예시 좌표 기반 추정치입니다.</p>
+            <div className="space-y-2">
+              {activeDayFlow.day.places.map((place, index) => (
+                <div key={place.id} className="flex items-center gap-3 rounded-2xl border border-gray-100 bg-white px-4 py-3">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">{index + 1}</span>
+                  <PlaceIcon category={place.category} name={place.name} size={17} className="shrink-0 text-sky-600" />
+                  <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-gray-900">{place.name}</p><p className="mt-0.5 text-xs text-gray-500">{place.time || "시간 미정"}</p></div>
+                  {place.visited && <CheckCircle2 size={17} className="shrink-0 text-emerald-600" />}
+                </div>
+              ))}
+            </div>
             <button type="button" onClick={() => setActiveDayFlow(null)} className="mt-5 w-full rounded-xl bg-slate-900 px-4 py-3 font-semibold text-white hover:bg-slate-800">닫기</button>
           </section>
         </div>
@@ -1546,8 +1291,8 @@ export default function Result({
           <section role="dialog" aria-modal="true" aria-labelledby="route-detail-title" className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs font-bold uppercase tracking-wide text-violet-600">{activeRoute.dayLabel} · 이동 경로 예시</p>
-                <h2 id="route-detail-title" className="mt-1 text-xl font-bold text-gray-900">이동 방법을 선택하세요</h2>
+                <p className="text-xs font-bold uppercase tracking-wide text-violet-600">{activeRoute.dayLabel} · 일정 이동</p>
+                <h2 id="route-detail-title" className="mt-1 text-xl font-bold text-gray-900">장소 간 이동 정보</h2>
               </div>
               <button type="button" onClick={() => setActiveRoute(null)} className="rounded-full p-2 text-gray-400 hover:bg-gray-100" aria-label="이동 정보 닫기"><X size={20} /></button>
             </div>
@@ -1558,44 +1303,11 @@ export default function Result({
               <div className="min-w-0 flex-1 text-right"><p className="truncate text-sm font-semibold text-gray-900">{activeRoute.toPlace.name}</p><p className="mt-1 text-xs text-gray-400">도착</p></div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              {Object.entries(routeModeInfo).map(([mode, info]) => {
-                const option = getSampleRouteOptions(activeRoute.fromPlace, activeRoute.toPlace)[mode]
-                const Icon = info.Icon
-                const selected = activeRoute.mode === mode
-                return (
-                  <button key={mode} type="button" onClick={() => handleSelectRouteMode(mode)} aria-pressed={selected} className={`rounded-2xl border p-3 text-left transition ${selected ? "border-violet-400 bg-violet-50 ring-2 ring-violet-100" : "border-gray-200 hover:bg-gray-50"}`}>
-                    <Icon size={18} style={{ color: info.color }} />
-                    <p className="mt-2 text-xs font-semibold text-gray-700">{info.label}</p>
-                    <p className="mt-1 text-sm font-bold text-gray-900">약 {option.minutes}분</p>
-                    <p className="text-xs text-gray-500">{formatDistance(option.distanceKm)}</p>
-                  </button>
-                )
-              })}
-            </div>
-
-            <div className="mt-5 rounded-2xl border border-violet-100 bg-violet-50/50 p-4">
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 font-bold text-gray-900">
-                  {(() => { const Icon = routeModeInfo[activeRoute.mode].Icon; return <Icon size={18} style={{ color: routeModeInfo[activeRoute.mode].color }} /> })()}
-                  {routeModeInfo[activeRoute.mode].label} 이동 안내
-                </div>
-                <span className="text-sm font-bold text-violet-700">약 {activeRoute.option.minutes}분 · {formatDistance(activeRoute.option.distanceKm)}</span>
-              </div>
-              <ol className="space-y-3">
-                {getSampleRouteSteps(activeRoute.mode, activeRoute.fromPlace, activeRoute.toPlace, activeRoute.option.minutes).map((step, index) => {
-                  const Icon = step.icon
-                  return (
-                    <li key={`${step.title}-${index}`} className="flex gap-3">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-xs font-bold text-violet-700">{index + 1}</span>
-                      <div className="min-w-0 flex-1"><p className="flex items-center gap-1.5 text-sm font-semibold text-gray-800"><Icon size={15} className="text-gray-500" />{step.title}</p><p className="mt-1 text-xs leading-5 text-gray-500">{step.description}</p></div>
-                    </li>
-                  )
-                })}
-              </ol>
-            </div>
-
-            <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800">화면 흐름을 보여주는 예시 정보예요. 실제 거리·시간·버스/지하철 경로는 이동 API 연결 후 제공됩니다. 지도 선은 두 장소를 잇는 직선입니다.</p>
+            <p className="rounded-2xl bg-gray-50 p-4 text-sm leading-6 text-gray-600">
+              {activeRoute.toPlace.move || activeRoute.toPlace.route || activeRoute.toPlace.routeInfo
+                ? JSON.stringify(activeRoute.toPlace.move || activeRoute.toPlace.route || activeRoute.toPlace.routeInfo, null, 2)
+                : "백엔드 응답에 이 구간의 이동 경로 정보가 포함되지 않았습니다."}
+            </p>
             <button type="button" onClick={() => setActiveRoute(null)} className="mt-5 w-full rounded-xl bg-slate-900 px-4 py-3 font-semibold text-white hover:bg-slate-800">닫기</button>
           </section>
         </div>
@@ -1802,7 +1514,7 @@ export default function Result({
                     handleConfirmAddPlace()
                   }
                 }}
-                placeholder="예: 해운대 해수욕장, 부산역, 숙소명"
+                placeholder="장소명 또는 주소 입력"
                 className="w-full border-0 py-3 text-sm outline-none focus:ring-0"
               />
             </div>
@@ -1937,14 +1649,9 @@ export default function Result({
               </div>
 
 
-              <div className="text-sm text-gray-600">
-                ⭐{" "}
-                {
-                  getPlaceDetail(
-                    selectedPlace
-                  ).rating
-                }
-              </div>
+              {getPlaceDetail(selectedPlace).rating != null && (
+                <div className="text-sm text-gray-600">⭐ {getPlaceDetail(selectedPlace).rating}</div>
+              )}
 
             </div>
 
