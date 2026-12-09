@@ -97,7 +97,18 @@ class CSPOptimizer:
             "RESTAURANT": 60,
             "CAFE": 45,
         }
-        return category_map.get(style.upper(), 60)
+        aliases = {
+            "관광": "ATTRACTION",
+            "액티비티": "ACTIVITY",
+            "문화": "CULTURE",
+            "맛집": "RESTAURANT",
+            "식당": "RESTAURANT",
+            "음식점": "RESTAURANT",
+            "카페": "CAFE",
+            "CAFÉ": "CAFE",
+        }
+        category = style.strip().upper()
+        return category_map.get(aliases.get(category, category), 60)
 
     def calculate_rating(self, rank: int) -> float:
         if rank <= 1:
