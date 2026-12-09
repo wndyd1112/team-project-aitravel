@@ -640,8 +640,6 @@ export default function Result({
   const [selectedCategory, setSelectedCategory] = useState("all")
   const [activePlaceId, setActivePlaceId] = useState(null)
   const [showSaveNotice, setShowSaveNotice] = useState(false)
-  const [activeRoute, setActiveRoute] = useState(null)
-  const [routeMapStatus, setRouteMapStatus] = useState("idle")
 
   useEffect(() => {
     onPlanChange?.(plan)
@@ -670,20 +668,6 @@ export default function Result({
   const handleMapSelectPlace = (placeId, dayId) => {
     setActivePlaceId(placeId)
     setSelectedDayId(dayId)
-  }
-
-  const handleOpenRoute = (day, fromPlace, toPlace) => {
-    setSelectedDayId(day.id)
-    setActiveRoute({
-      dayId: day.id,
-      dayLabel: `DAY ${day.id} · ${getTravelDate(day)}`,
-      fromPlace,
-      toPlace,
-      routeData: toPlace.move || toPlace.route || toPlace.movement || null,
-    })
-    window.setTimeout(() => {
-      document.getElementById("travel-map-section")?.scrollIntoView({ behavior: "smooth", block: "center" })
-    }, 0)
   }
 
   const [isEditing, setIsEditing] =
@@ -1025,7 +1009,6 @@ export default function Result({
       setPlan((currentPlan) => currentPlan.map((day, index) => (
         index === selectedDayIndex ? revisedDay : day
       )))
-      setActiveRoute(null)
       setIsPlaceSearchOpen(false)
       setIsAddChoiceOpen(false)
       setPendingNewPlace(null)
@@ -1112,7 +1095,6 @@ export default function Result({
       const revisedDay = normalizeAIPlan(response).find((item) => Number(item.id) === Number(day.id))
       if (!revisedDay) throw new Error("선택한 날짜 일정을 확인하지 못했습니다.")
       setPlan((currentPlan) => currentPlan.map((item, index) => index === dayIndex ? revisedDay : item))
-      setActiveRoute(null)
     } catch (error) {
       console.error("날짜 일정 재생성 오류:", error)
       alert(`DAY ${day.id} 일정 재생성 실패: ${error.message}`)
@@ -1397,22 +1379,6 @@ export default function Result({
     </button>
   ))}
 </div>
-{activeRoute && (
-  <div className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-violet-200 bg-violet-50 p-4" role="status">
-    <div className="min-w-0 flex-1">
-      <p className="text-xs font-bold uppercase tracking-wide text-violet-700">{activeRoute.dayLabel} · 이동 경로</p>
-      <p className="mt-1 truncate text-sm font-semibold text-gray-900">{activeRoute.fromPlace.name} <ArrowRight size={14} className="mx-1 inline" /> {activeRoute.toPlace.name}</p>
-      <p className="mt-1 text-xs text-gray-600">
-        {routeMapStatus === "route" ? "실제 도로 경로를 표시하고 있어요." : routeMapStatus === "approximate" ? "출발지와 도착지를 연결해 표시하고 있어요." : routeMapStatus === "missing-route" ? "이 구간의 경로를 표시할 수 없어요." : routeMapStatus === "missing" ? "위치를 확인할 수 없어 경로를 표시할 수 없어요." : "지도에 경로를 표시하는 중이에요."}
-      </p>
-      {(() => {
-        const summary = summarizeRouteLegs(getRouteLegs(activeRoute.toPlace))
-        return <div className="mt-2 flex flex-wrap gap-2 text-xs font-semibold text-violet-800">{summary.modeLabel && <span>{summary.modeLabel}</span>}{summary.durationLabel && <span>{summary.durationLabel}</span>}{summary.distanceLabel && <span>{summary.distanceLabel}</span>}</div>
-      })()}
-    </div>
-    <button type="button" onClick={() => { setActiveRoute(null); setRouteMapStatus("idle") }} className="rounded-full p-2 text-gray-500 hover:bg-white" aria-label="경로 표시 닫기"><X size={18} /></button>
-  </div>
-)}
 <NaverMap
   destination={travelData?.destination || ""}
   startPlace={travelData?.startPlace || travelData?.arrivalPlace || ""}
@@ -1424,8 +1390,6 @@ export default function Result({
   categoryFilter={selectedCategory}
   selectedPlaceId={activePlaceId}
   onSelectPlace={handleMapSelectPlace}
-  selectedRoute={activeRoute}
-  onRouteStatus={setRouteMapStatus}
 />
 <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-gray-100 pt-4 text-xs text-gray-500">
   <span className="font-semibold text-gray-700">선택한 종류의 핀만 지도에 표시돼요</span>
@@ -1502,26 +1466,15 @@ export default function Result({
                         {day.places.map((place, placeIndex) => (
                           <Fragment key={place.id}>
                             {placeIndex === 0 && (travelData?.startPlace || travelData?.arrivalPlace) && (() => {
-                              const startLocation = travelData?.startPlaceLocation || travelData?.startLocation || travelData?.arrivalLocation || {}
-                              const startName = travelData?.startPlace || travelData?.arrivalPlace
                               const startTravelMinutes = Number(place.travel_time_from_prev_minutes ?? place.travelTimeFromPrevMinutes)
-                              const startPlace = {
-                                ...startLocation,
-                                id: startLocation.id ?? `stay-start-${day.id}`,
-                                name: "숙소 출발",
-                                address: startLocation.address || startLocation.roadAddress || startName,
-                              }
+                              const routeSummary = summarizeRouteLegs(getRouteLegs(place))
                               return (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenRoute(day, startPlace, place)}
-                                  className="group flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-left text-gray-500 hover:text-sky-700"
-                                  aria-label={`숙소 출발에서 ${place.name}까지 이동 정보 보기`}
-                                >
+                                <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-gray-500" aria-label={`숙소 출발에서 ${place.name}까지 이동 정보`}>
                                   <span className="ml-[9px] h-5 border-l-2 border-dashed border-gray-200" />
                                   <span className="inline-flex items-center gap-1 text-xs font-medium">숙소 출발 <ArrowRight size={13} /> 이동 정보</span>
                                   {Number.isFinite(startTravelMinutes) && startTravelMinutes > 0 && <span className="text-xs font-semibold text-violet-700">약 {formatDuration(startTravelMinutes)}</span>}
-                                </button>
+                                  {routeSummary.distanceLabel && <span className="text-xs text-gray-500">{routeSummary.distanceLabel}</span>}
+                                </div>
                               )
                             })()}
                             <SortablePlace
@@ -1537,18 +1490,15 @@ export default function Result({
                             {!isEditing && placeIndex < day.places.length - 1 && (() => {
                               const nextPlace = day.places[placeIndex + 1]
                               const routeSummary = summarizeRouteLegs(getRouteLegs(nextPlace))
+                              const travelMinutes = Number(nextPlace.travel_time_from_prev_minutes ?? nextPlace.travelTimeFromPrevMinutes)
+                              const durationLabel = travelMinutes > 0 ? `약 ${formatDuration(travelMinutes)}` : routeSummary.durationLabel
                               return (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenRoute(day, place, nextPlace)}
-                                  className="group flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-left text-gray-500 hover:text-sky-700"
-                                  aria-label={`${place.name}에서 ${nextPlace.name}까지 이동 정보 보기`}
-                                >
+                                <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-gray-500" aria-label={`${place.name}에서 ${nextPlace.name}까지 이동 정보`}>
                                   <span className="ml-[9px] h-5 border-l-2 border-dashed border-gray-200" />
                                   <span className="inline-flex items-center gap-1 text-xs font-medium">이동 정보 <ArrowRight size={13} /></span>
-                                  {routeSummary.durationLabel && <span className="text-xs font-semibold text-violet-700">{routeSummary.durationLabel}</span>}
+                                  {durationLabel && <span className="text-xs font-semibold text-violet-700">{durationLabel}</span>}
                                   {routeSummary.distanceLabel && <span className="text-xs text-gray-500">{routeSummary.distanceLabel}</span>}
-                                </button>
+                                </div>
                               )
                             })()}
                           </Fragment>
