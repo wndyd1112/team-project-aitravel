@@ -1,6 +1,13 @@
 
 const API_BASE_URL = "https://team-project-aitravel.onrender.com"
 
+function normalizeTransport(value) {
+  const transport = String(value || "").trim().toUpperCase()
+  if (["자동차", "CAR", "DRIVE", "DRIVING"].includes(transport)) return "DRIVING"
+  if (["도보", "WALK", "WALKING", "FOOT"].includes(transport)) return "WALK"
+  return value || "DRIVING"
+}
+
 async function fetchTravelApi(url, options) {
   try {
     return await fetch(url, options)
@@ -37,12 +44,24 @@ export function geocodeAddress(query) {
 }
 
 async function postTravelData(endpoint, travelData) {
+  // The form stores Korean labels, while the backend expects transport codes.
+  // Keep this conversion at the API boundary so both create and revise requests agree.
+  const requestData = endpoint === "/trips/revise"
+    ? {
+        ...travelData,
+        itineraryRequest: {
+          ...travelData.itineraryRequest,
+          transport: normalizeTransport(travelData.itineraryRequest?.transport),
+        },
+      }
+    : { ...travelData, transport: normalizeTransport(travelData.transport) }
+
   const response = await fetchTravelApi(`${API_BASE_URL}${endpoint}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(travelData),
+    body: JSON.stringify(requestData),
   })
 
   if (!response.ok) {
