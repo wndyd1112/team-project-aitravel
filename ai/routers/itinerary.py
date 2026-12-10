@@ -411,28 +411,52 @@ async def _terminal_stop(
     )
 
 
+def _meal_slot(arrival: time) -> Optional[int]:
+    return next((index for index, (start, end) in enumerate(MEAL_WINDOWS) if start <= arrival < end), None)
+
+
 async def _fill_revision_window(
     *, optimizer: CSPOptimizer, current_location: Location, current_time: datetime,
     window_end: datetime, pending: List[Location], transport: str, route_cache: dict,
     next_fixed: Optional[Tuple[FixedVisit, datetime, Optional[datetime]]] = None,
     terminal: Optional[Location] = None,
+    occupied_meals: set[int],
 ) -> Tuple[List[ScheduleItem], Location, datetime, List[Location]]:
     """Fill available time greedily, leaving enough time to reach the next pinned stop."""
     result: List[ScheduleItem] = []
-    while pending and current_time < window_end:
-        ranked = optimizer.filter_and_rank_by_csp(current_location, pending)
-        shortlist = [loc for loc, _ in ranked[:ROUTE_SHORTLIST_SIZE]]
+    search_time = current_time
+    while pending and search_time < window_end:
+        meals = [
+            (index, datetime.combine(search_time.date(), start), datetime.combine(search_time.date(), end))
+            for index, (start, end) in enumerate(MEAL_WINDOWS)
+            if index not in occupied_meals
+            and search_time.time() < end
+            and datetime.combine(search_time.date(), start) < window_end
+        ]
+        restaurants = [loc for loc in pending if _is_restaurant(loc)] if meals else []
+        meal_start = meals[0][1] if restaurants else None
+        meal_due = meal_start is not None and search_time >= meal_start
+        other = [loc for loc in pending if not _is_restaurant(loc)]
+        ranked = optimizer.filter_and_rank_by_csp(current_location, other)[:ROUTE_SHORTLIST_SIZE]
+        if meal_due:
+            ranked = optimizer.filter_and_rank_by_csp(current_location, restaurants)[:ROUTE_SHORTLIST_SIZE] + ranked
+        shortlist = [loc for loc, _ in ranked]
         leg_routes = await _route_details(current_location, shortlist, transport, optimizer, route_cache)
         chosen = None
-        for location, base_score in ranked[:ROUTE_SHORTLIST_SIZE]:
+        for location, base_score in ranked:
             route = leg_routes[location.id]
             travel = route.duration_minutes
-            arrival = current_time + timedelta(minutes=travel)
+            arrival = search_time + timedelta(minutes=travel)
+            meal_slot = None
+            if _is_restaurant(location):
+                meal_slot = _meal_slot(arrival.time())
+                if meal_slot is None or meal_slot in occupied_meals:
+                    continue
             rank = location.rank or 999
             wait = optimizer.calculate_wait_time(rank, arrival.hour)
             stay = optimizer.get_stay_duration(location.style)
             departure = arrival + timedelta(minutes=wait + stay)
-            if departure > window_end:
+            if departure > window_end or (meal_start is not None and not meal_due and departure > meal_start):
                 continue
             if next_fixed is not None:
                 fixed, fixed_arrival, _fixed_departure = next_fixed
@@ -445,12 +469,17 @@ async def _fill_revision_window(
                     continue
             distance = optimizer._haversine_distance(current_location, location)
             score = base_score + min(distance * 1.5, 30.0) - travel * TRAVEL_TIME_SCORE_WEIGHT
-            option = (score, -travel, location, travel, arrival, wait, stay, departure, route)
-            if chosen is None or option[:2] > chosen[:2]:
+            option = (meal_slot is not None, score, -travel, location, travel, arrival, wait, stay, departure, route, meal_slot)
+            if chosen is None or option[:3] > chosen[:3]:
                 chosen = option
         if chosen is None:
-            break
-        _score, _tie, location, travel, arrival, wait, stay, departure, route = chosen
+            if meal_start is None:
+                break
+            search_time = meals[0][2] if meal_due else meal_start
+            continue
+        _, _score, _tie, location, travel, arrival, wait, stay, departure, route, meal_slot = chosen
+        if meal_slot is not None:
+            occupied_meals.add(meal_slot)
         rank = location.rank or 999
         result.append(ScheduleItem(
             location=location, arrival_time=arrival.strftime('%H:%M'),
@@ -461,6 +490,7 @@ async def _fill_revision_window(
         ))
         pending = [loc for loc in pending if loc.id != location.id]
         current_location, current_time = location, departure
+        search_time = current_time
     return result, current_location, current_time, pending
 
 
@@ -610,6 +640,14 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
                 start_t = (day_start if fixed_at_boundary else boundary_time) if day_num == request.regenerate_from_day else day_start
                 current_time = datetime.combine(date, start_t)
             end_dt = datetime.combine(date, day_end)
+            occupied_meals = {
+                slot
+                for location, arrival in [
+                    *((item.location, time.fromisoformat(item.arrival_time)) for item in items),
+                    *((fixed.location, arrival) for fixed, arrival, _ in pins),
+                ]
+                if _is_restaurant(location) and (slot := _meal_slot(arrival)) is not None
+            }
             for fixed, arrival_t, departure_t in pins:
                 fixed_arrival = datetime.combine(date, arrival_t)
                 fixed_route = None
@@ -624,7 +662,7 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
                     segment, current_location, current_time, pending = await _fill_revision_window(
                         optimizer=optimizer, current_location=current_location, current_time=current_time,
                         window_end=fixed_arrival, pending=pending, transport=transport, route_cache=route_cache,
-                        next_fixed=(fixed, fixed_arrival, None),
+                        next_fixed=(fixed, fixed_arrival, None), occupied_meals=occupied_meals,
                     )
                     fixed_route = (await _route_details(current_location, [fixed.location], transport, optimizer, route_cache))[fixed.location.id]
                     travel = fixed_route.duration_minutes
@@ -663,7 +701,7 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
             segment, current_location, current_time, pending = await _fill_revision_window(
                 optimizer=optimizer, current_location=current_location, current_time=current_time,
                 window_end=end_dt, pending=pending, transport=transport, route_cache=route_cache,
-                terminal=day_terminal,
+                terminal=day_terminal, occupied_meals=occupied_meals,
             )
             items.extend(segment)
             if day_terminal is not None:
