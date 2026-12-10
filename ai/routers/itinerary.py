@@ -421,6 +421,7 @@ async def _fill_revision_window(
     next_fixed: Optional[Tuple[FixedVisit, datetime, Optional[datetime]]] = None,
     terminal: Optional[Location] = None,
     occupied_meals: set[int],
+    previous_visits: tuple[Location, ...] = (),
 ) -> Tuple[List[ScheduleItem], Location, datetime, List[Location]]:
     """Fill available time greedily, leaving enough time to reach the next pinned stop."""
     result: List[ScheduleItem] = []
@@ -437,9 +438,20 @@ async def _fill_revision_window(
         meal_start = meals[0][1] if restaurants else None
         meal_due = meal_start is not None and search_time >= meal_start
         other = [loc for loc in pending if not _is_restaurant(loc)]
-        ranked = optimizer.filter_and_rank_by_csp(current_location, other)[:ROUTE_SHORTLIST_SIZE]
-        if meal_due:
-            ranked = optimizer.filter_and_rank_by_csp(current_location, restaurants)[:ROUTE_SHORTLIST_SIZE] + ranked
+        previously_visited_ids = {
+            candidate.id for candidate in pending
+            if any(_same_place(candidate, visit) for visit in previous_visits)
+        }
+        ranked = []
+        for group in ([restaurants, other] if meal_due else [other]):
+            candidates = optimizer.filter_and_rank_by_csp(current_location, group)
+            if previous_visits:
+                fresh = [entry for entry in candidates if entry[0].id not in previously_visited_ids]
+                reused = [entry for entry in candidates if entry[0].id in previously_visited_ids]
+                ranked.extend(fresh[:ROUTE_SHORTLIST_SIZE])
+                ranked.extend(reused[:ROUTE_SHORTLIST_SIZE])
+            else:
+                ranked.extend(candidates[:ROUTE_SHORTLIST_SIZE])
         shortlist = [loc for loc, _ in ranked]
         leg_routes = await _route_details(current_location, shortlist, transport, optimizer, route_cache)
         chosen = None
@@ -469,15 +481,16 @@ async def _fill_revision_window(
                     continue
             distance = optimizer._haversine_distance(current_location, location)
             score = base_score + min(distance * 1.5, 30.0) - travel * TRAVEL_TIME_SCORE_WEIGHT
-            option = (meal_slot is not None, score, -travel, location, travel, arrival, wait, stay, departure, route, meal_slot)
-            if chosen is None or option[:3] > chosen[:3]:
+            priority = (meal_slot is not None, location.id not in previously_visited_ids, score, -travel)
+            option = (priority, location, travel, arrival, wait, stay, departure, route, meal_slot)
+            if chosen is None or priority > chosen[0]:
                 chosen = option
         if chosen is None:
             if meal_start is None:
                 break
             search_time = meals[0][2] if meal_due else meal_start
             continue
-        _, _score, _tie, location, travel, arrival, wait, stay, departure, route, meal_slot = chosen
+        _, location, travel, arrival, wait, stay, departure, route, meal_slot = chosen
         if meal_slot is not None:
             occupied_meals.add(meal_slot)
         rank = location.rank or 999
@@ -616,6 +629,11 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
         unavailable_locations.append(terminal)
     unavailable_locations.extend(fixed.location for fixed in fixed_visits)
     excluded_ids = set(request.excluded_location_ids)
+    previous_visits = (
+        tuple(item.location for item in current.days[request.regenerate_from_day - 1].schedule)
+        if request.regenerate_scope.upper() == 'DAY' and boundary_time == day_start
+        else ()
+    )
     try:
         days_to_rebuild = ([request.regenerate_from_day] if request.regenerate_scope.upper() == 'DAY' else range(request.regenerate_from_day, len(result_days) + 1))
         for day_num in days_to_rebuild:
@@ -663,6 +681,7 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
                         optimizer=optimizer, current_location=current_location, current_time=current_time,
                         window_end=fixed_arrival, pending=pending, transport=transport, route_cache=route_cache,
                         next_fixed=(fixed, fixed_arrival, None), occupied_meals=occupied_meals,
+                        previous_visits=previous_visits,
                     )
                     fixed_route = (await _route_details(current_location, [fixed.location], transport, optimizer, route_cache))[fixed.location.id]
                     travel = fixed_route.duration_minutes
@@ -702,6 +721,7 @@ async def revise_itinerary(request: ItineraryRevisionRequest):
                 optimizer=optimizer, current_location=current_location, current_time=current_time,
                 window_end=end_dt, pending=pending, transport=transport, route_cache=route_cache,
                 terminal=day_terminal, occupied_meals=occupied_meals,
+                previous_visits=previous_visits,
             )
             items.extend(segment)
             if day_terminal is not None:
